@@ -257,7 +257,14 @@ void registerInfoProvList(IpeBufferListNode *node) {
 }
 
 void formatClosureDescIpe(const InfoProvEnt *ipe_buf, char *str_buf) {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    GHC_STATIC_ASSERT(CLOSURE_DESC_BUFFER_SIZE >= 11,
+                      "closure description buffer size");
+    showStgWord64(ipe_buf->prov.closure_desc, str_buf, false);
+#else
     snprintf(str_buf, CLOSURE_DESC_BUFFER_SIZE, "%u", ipe_buf->prov.closure_desc);
+#endif
 }
 
 bool lookupIPE(const StgInfoTable *info, InfoProvEnt *out) {

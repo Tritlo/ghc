@@ -28,6 +28,7 @@
 #include "RtsSignals.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <sys/select.h>
 
 #include "IOManagerInternals.h"
@@ -129,6 +130,11 @@ static bool enlargeTables(CapIOManager *iomgr);
 static void notifyIOCompletion(CapIOManager *iomgr, StgAsyncIOOp *aiop);
 static void removeFromTables(CapIOManager *iomgr, int i);
 static bool fdInSelectRange(int fd);
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_SELECTBIS_FD_RANGE 1
+RTS_PRIVATE bool ghc_rust_selectbis_fd_in_range(int fd, int max);
+#endif
 static int  collectFdSets(CapIOManager *iomgr);
 static void processBadFds(CapIOManager *iomgr);
 static void reportSelectError(void) STG_NORETURN;
@@ -595,6 +601,7 @@ void interruptIOManagerSelectBis(CapIOManager *iomgr USED_IF_PREEMPTION)
 static bool enlargeTables(CapIOManager *iomgr)
 {
     int oldcapacity = capacityClosureTable(&iomgr->aiop_table);
+    if (oldcapacity > INT_MAX / 2) return false;
     int newcapacity = (oldcapacity == 0) ? 1 : (oldcapacity * 2);
 
     bool ok = enlargeClosureTable(iomgr->cap, &iomgr->aiop_table, newcapacity);
@@ -667,6 +674,9 @@ static int collectFdSets(CapIOManager *iomgr)
  */
 static bool fdInSelectRange(int fd)
 {
+#if defined(GHC_RUST_SELECTBIS_FD_RANGE)
+    return ghc_rust_selectbis_fd_in_range(fd, (int)FD_SETSIZE);
+#else
     /* On older FreeBSDs, FD_SETSIZE is unsigned. Cast it to signed int
      * in order to switch off the 'comparison between signed and
      * unsigned error message
@@ -685,6 +695,7 @@ static bool fdInSelectRange(int fd)
        indeed a bit set, and then we can simply allocate it and manipulte it
        ourselves. We could do this, dynamically (re-)allocate the size.
      */
+#endif
 }
 
 #endif /* IOMGR_ENABLED_SELECTBIS */

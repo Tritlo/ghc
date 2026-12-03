@@ -1321,12 +1321,18 @@ concurrent_marking:
 
     traceConcSweepBegin();
 
+    /* Note [Sweep stable names before releasing objects]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * The stable-name sweep reads block descriptors and mark flags of heap
+     * pointees. Sweep stable names before freeing dead large and compact objects.
+     */
+    nonmovingSweepStableNameTable();
+
     // Because we can't mark large object blocks (no room for mark bit) we
     // collect them in a map in mark_queue and we pass it here to sweep large
     // objects
     nonmovingSweepLargeObjects();
     nonmovingSweepCompactObjects();
-    nonmovingSweepStableNameTable();
 
     nonmovingSweep();
     nonmovingPruneFreeSegmentList();

@@ -21,6 +21,11 @@
 #include <string.h>
 #include <errno.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_MSG_HELPERS 1
+#endif
+
 #if defined(HAVE_WINDOWS_H)
 #include <windows.h>
 #include <fcntl.h>
@@ -58,6 +63,7 @@ vbarf(const char*s, va_list ap)
   stg_exit(EXIT_INTERNAL_ERROR); // just in case fatalInternalErrorFn() returns
 }
 
+#if !defined(GHC_RUST_MSG_HELPERS)
 void
 sbarf(const char*s)
 {
@@ -81,6 +87,7 @@ _assertFail(const char*filename, unsigned int linenum)
 {
     barf("ASSERTION FAILED: file %s, line %u\n", filename, linenum);
 }
+#endif
 
 void
 errorBelch(const char*s, ...)
@@ -91,11 +98,13 @@ errorBelch(const char*s, ...)
   va_end(ap);
 }
 
+#if !defined(GHC_RUST_MSG_HELPERS)
 void
 _warnFail(const char*filename, unsigned int linenum)
 {
     errorBelch("ASSERTION FAILED: file %s, line %u\n", filename, linenum);
 }
+#endif
 
 void
 verrorBelch(const char*s, va_list ap)

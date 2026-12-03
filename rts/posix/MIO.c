@@ -29,15 +29,28 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+RTS_PRIVATE void ghc_rust_timer_control_fd_store(int fd);
+RTS_PRIVATE int ghc_rust_timer_control_fd_load(void);
+RTS_PRIVATE int ghc_rust_timer_control_fd_load_seq_cst(void);
+#define TIMER_CONTROL_FD_STORE(fd) ghc_rust_timer_control_fd_store(fd)
+#define TIMER_CONTROL_FD_LOAD() ghc_rust_timer_control_fd_load()
+#define TIMER_CONTROL_FD_LOAD_SEQ_CST() ghc_rust_timer_control_fd_load_seq_cst()
+#else
 // Here's the pipe into which we will send our signals
 static int timer_manager_control_wr_fd = -1;
+#define TIMER_CONTROL_FD_STORE(fd) RELAXED_STORE(&timer_manager_control_wr_fd, fd)
+#define TIMER_CONTROL_FD_LOAD() RELAXED_LOAD(&timer_manager_control_wr_fd)
+#define TIMER_CONTROL_FD_LOAD_SEQ_CST() SEQ_CST_LOAD(&timer_manager_control_wr_fd)
+#endif
 // TODO: Eliminate these globals. Put then into the CapIOManager, but the
 // problem is these are shared across all caps, not per cap.
 
 #define IO_MANAGER_DIE    0xfe
 
 void setTimerManagerControlFd(int fd) {
-    RELAXED_STORE(&timer_manager_control_wr_fd, fd);
+    TIMER_CONTROL_FD_STORE(fd);
 }
 
 #if defined(THREADED_RTS)
@@ -54,7 +67,7 @@ void timerManagerNotifySignal(int sig, siginfo_t *info)
         memcpy(buf+1, info, sizeof(siginfo_t));
     }
 
-    int timer_control_fd = RELAXED_LOAD(&timer_manager_control_wr_fd);
+    int timer_control_fd = TIMER_CONTROL_FD_LOAD();
     if (0 <= timer_control_fd)
     {
         r = write(timer_control_fd, buf, sizeof(siginfo_t)+1);
@@ -80,11 +93,11 @@ ioManagerDie (void)
 
     {
         // Shut down timer manager
-        const int fd = RELAXED_LOAD(&timer_manager_control_wr_fd);
+        const int fd = TIMER_CONTROL_FD_LOAD();
         if (0 <= fd) {
             r = write(fd, &byte, 1);
             if (r == -1) { sysErrorBelch("ioManagerDie: write"); }
-            RELAXED_STORE(&timer_manager_control_wr_fd, -1);
+            TIMER_CONTROL_FD_STORE(-1);
         }
     }
 
@@ -112,7 +125,7 @@ ioManagerStart (void)
 {
     // Make sure the IO manager thread is running
     Capability *cap;
-    if (SEQ_CST_LOAD(&timer_manager_control_wr_fd) < 0) {
+    if (TIMER_CONTROL_FD_LOAD_SEQ_CST() < 0) {
         cap = rts_lock();
         ioManagerStartCap(&cap);
         rts_unlock(cap);

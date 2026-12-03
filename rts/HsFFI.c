@@ -13,8 +13,15 @@
 #include "StablePtr.h"
 #include "Task.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_HSFFI 1
+GHC_STATIC_ASSERT(sizeof(HsFunPtr) == sizeof(void *), "HsFunPtr size");
+#endif
+
 // hs_init and hs_exit are defined in RtsStartup.c
 
+#if !defined(GHC_RUST_HSFFI)
 void
 hs_set_argv(int argc, char *argv[])
 {
@@ -80,3 +87,4 @@ hs_thread_done(void)
 {
     freeMyTask();
 }
+#endif

@@ -97,6 +97,28 @@
 // TODO does this need configure magic?
 #include <time.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+/* See Note [Condition deadline arithmetic] in rts/rust/osthreads.rs. */
+#define GHC_RUST_CONDITION_DEADLINE 1
+#define GHC_RUST_OSTHREAD_OPS 1
+GHC_STATIC_ASSERT(sizeof(Time) == sizeof(int64_t), "Time size");
+GHC_STATIC_ASSERT(sizeof(OSThreadId) == sizeof(size_t), "thread ID size");
+GHC_STATIC_ASSERT(sizeof(struct timespec) == 2 * sizeof(int64_t),
+                  "timespec size");
+GHC_STATIC_ASSERT(offsetof(struct timespec, tv_nsec) == sizeof(int64_t),
+                  "timespec nanosecond offset");
+GHC_STATIC_ASSERT(TIME_RESOLUTION == 1000000000, "Time resolution");
+RTS_PRIVATE void ghc_rust_condition_deadline(struct timespec *ts, Time timeout);
+RTS_PRIVATE int ghc_rust_condition_close(void *cond);
+RTS_PRIVATE int ghc_rust_condition_broadcast(void *cond);
+RTS_PRIVATE int ghc_rust_condition_signal(void *cond);
+RTS_PRIVATE void ghc_rust_yield_thread(void);
+RTS_PRIVATE OSThreadId ghc_rust_os_thread_id(void);
+RTS_PRIVATE bool ghc_rust_os_thread_is_alive(void);
+RTS_PRIVATE void ghc_rust_mutex_close(void *mutex);
+#endif
+
 /*
  * This (allegedly) OS threads independent layer was initially
  * abstracted away from code that used Pthreads, so the functions
@@ -122,19 +144,31 @@ initCondition( Condition* pCond )
 void
 closeCondition( Condition* pCond )
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+  CHECK(ghc_rust_condition_close(&pCond->cond) == 0);
+#else
   CHECK(pthread_cond_destroy(&pCond->cond) == 0);
+#endif
 }
 
 void
 broadcastCondition ( Condition* pCond )
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+  CHECK(ghc_rust_condition_broadcast(&pCond->cond) == 0);
+#else
   CHECK(pthread_cond_broadcast(&pCond->cond) == 0);
+#endif
 }
 
 void
 signalCondition ( Condition* pCond )
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+  CHECK(ghc_rust_condition_signal(&pCond->cond) == 0);
+#else
   CHECK(pthread_cond_signal(&pCond->cond) == 0);
+#endif
 }
 
 void
@@ -156,11 +190,15 @@ timedWaitCondition ( Condition* pCond, Mutex* pMut, Time timeout) {
     ts.tv_nsec = 1000 * tv.tv_usec;
 #endif
 
+#if defined(GHC_RUST_CONDITION_DEADLINE)
+    ghc_rust_condition_deadline(&ts, timeout);
+#else
     uint64_t sec = TimeToSeconds(timeout);
     ts.tv_sec += sec;
     ts.tv_nsec += TimeToNS(timeout - SecondsToTime(sec));
     ts.tv_sec += ts.tv_nsec / 1000000000;
     ts.tv_nsec %= 1000000000;
+#endif
 
     int ret = pthread_cond_timedwait(&pCond->cond, pMut, &ts);
     switch (ret) {
@@ -176,7 +214,11 @@ timedWaitCondition ( Condition* pCond, Mutex* pMut, Time timeout) {
 void
 yieldThread(void)
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+  ghc_rust_yield_thread();
+#else
   sched_yield();
+#endif
   return;
 }
 
@@ -256,15 +298,23 @@ createAttachedOSThread (OSThreadId *pId, const char *name,
 OSThreadId
 osThreadId(void)
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+  return ghc_rust_os_thread_id();
+#else
   return pthread_self();
+#endif
 }
 
 bool
 osThreadIsAlive(OSThreadId id STG_UNUSED)
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+    return ghc_rust_os_thread_is_alive();
+#else
     // no good way to implement this on POSIX, AFAICT.  Returning true
     // is safe.
     return true;
+#endif
 }
 
 void
@@ -283,7 +333,11 @@ initMutex(Mutex* pMut)
 void
 closeMutex(Mutex* pMut)
 {
+#if defined(GHC_RUST_OSTHREAD_OPS)
+    ghc_rust_mutex_close(pMut);
+#else
     pthread_mutex_destroy(pMut);
+#endif
 }
 
 #if defined(THREADED_RTS)

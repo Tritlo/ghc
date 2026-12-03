@@ -25,13 +25,41 @@
 #include "RtsFlags.h"
 #include "ThreadLabels.h"
 
+#include <limits.h>
+#include <stddef.h>
+
 #if defined(HAVE_UNISTD_H)
 #include <unistd.h>
 #endif
 
 RUNTIME_TRACE_FLAG_CACHE RuntimeTraceFlagCache = {0};
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_TRACE_FLAGS 1
+GHC_STATIC_ASSERT(sizeof(RUNTIME_TRACE_FLAG_CACHE) == 8, "trace flag cache size");
+GHC_STATIC_ASSERT(offsetof(RUNTIME_TRACE_FLAG_CACHE, scheduler) == TRACE_SCHEDULER &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, gc) == TRACE_GC &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, nonmoving_gc) == TRACE_NONMOVING_GC &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, spark_sampled) == TRACE_SPARK_SAMPLED &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, spark_full) == TRACE_SPARK_FULL &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, user) == TRACE_USER &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, cap) == TRACE_CAP &&
+                  offsetof(RUNTIME_TRACE_FLAG_CACHE, ipe) == TRACE_IPE,
+                  "trace flag cache layout");
+RTS_PRIVATE bool ghc_rust_get_trace_flag(const RUNTIME_TRACE_FLAG_CACHE *cache, int flag);
+RTS_PRIVATE void ghc_rust_set_trace_flag(RUNTIME_TRACE_FLAG_CACHE *cache, int flag, bool value);
+RTS_PRIVATE void ghc_rust_update_trace_flag_cache(RUNTIME_TRACE_FLAG_CACHE *cache,
+    bool trace_scheduler, bool trace_gc, bool trace_nonmoving_gc,
+    bool trace_spark_sampled, bool trace_spark_full, bool trace_user,
+    bool trace_ipe, bool debug_scheduler, bool debug_gc,
+    bool debug_sparks, bool debug_ipe);
+#endif
+
 bool getTraceFlag(RUNTIME_TRACE_FLAG flag) {
+#if defined(GHC_RUST_TRACE_FLAGS)
+  return ghc_rust_get_trace_flag(&RuntimeTraceFlagCache, flag);
+#else
   switch (flag) {
   case TRACE_SCHEDULER:
     return RuntimeTraceFlagCache.scheduler;
@@ -52,9 +80,13 @@ bool getTraceFlag(RUNTIME_TRACE_FLAG flag) {
   default:
     return false;
   }
+#endif
 }
 
 void setTraceFlag(RUNTIME_TRACE_FLAG flag, bool value) {
+#if defined(GHC_RUST_TRACE_FLAGS)
+  ghc_rust_set_trace_flag(&RuntimeTraceFlagCache, flag, value);
+#else
   switch (flag) {
   case TRACE_SCHEDULER:
     RuntimeTraceFlagCache.scheduler = value;
@@ -81,6 +113,7 @@ void setTraceFlag(RUNTIME_TRACE_FLAG flag, bool value) {
     RuntimeTraceFlagCache.ipe = value;
     break;
   }
+#endif
 }
 
 #if defined(THREADED_RTS)
@@ -99,6 +132,15 @@ static void traceCap_stderr(Capability *cap, char *msg, ...);
  * Initialise the runtime trace flags from RtsFlags.TraceFlags.
  */
 static void updateTraceFlagCache(void) {
+#if defined(GHC_RUST_TRACE_FLAGS)
+  ghc_rust_update_trace_flag_cache(&RuntimeTraceFlagCache,
+      RtsFlags.TraceFlags.scheduler, RtsFlags.TraceFlags.gc,
+      RtsFlags.TraceFlags.nonmoving_gc, RtsFlags.TraceFlags.sparks_sampled,
+      RtsFlags.TraceFlags.sparks_full, RtsFlags.TraceFlags.user,
+      RtsFlags.TraceFlags.ipe, RtsFlags.DebugFlags.scheduler,
+      RtsFlags.DebugFlags.gc, RtsFlags.DebugFlags.sparks,
+      RtsFlags.DebugFlags.ipe);
+#else
   // -Ds turns on scheduler tracing too
   RuntimeTraceFlagCache.scheduler =
     RtsFlags.TraceFlags.scheduler ||
@@ -137,6 +179,7 @@ static void updateTraceFlagCache(void) {
     TRACE_spark_full ||
     TRACE_user ||
     TRACE_ipe;
+#endif
 }
 
 void initTracing (void)
@@ -247,9 +290,12 @@ static void traceSchedEvent_stderr (Capability *cap, EventTypeNum tag,
     tracePreface();
     int threadLabelLen = 0;
     char *threadLabel = "";
-    if (tso->label) {
-        threadLabelLen = (int) tso->label->bytes;
-        threadLabel = (char *) tso->label->payload;
+    // See Note [Thread label publication] in ThreadLabels.c.
+    StgArrBytes *label = ACQUIRE_LOAD(&tso->label);
+    if (label) {
+        threadLabelLen = label->bytes > (StgWord)INT_MAX
+                       ? INT_MAX : (int)label->bytes;
+        threadLabel = (char *) label->payload;
     }
 
     switch (tag) {
@@ -916,8 +962,9 @@ void traceThreadLabel_(Capability *cap,
     if (RtsFlags.TraceFlags.tracing == TRACE_STDERR) {
         ACQUIRE_LOCK(&trace_utx);
         tracePreface();
+        int precision = len > (size_t)INT_MAX ? INT_MAX : (int)len;
         debugBelch("cap %d: thread %" FMT_Word " has label %.*s\n",
-                   cap->no, (W_)tso->id, (int) len, label);
+                   cap->no, (W_)tso->id, precision, label);
         RELEASE_LOCK(&trace_utx);
     } else
 #endif

@@ -5,6 +5,17 @@
 #include <string.h>
 
 #if defined(OBJFORMAT_ELF)
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+GHC_STATIC_ASSERT(STB_GLOBAL == 1 && STB_WEAK == 2 && STT_SECTION == 3 &&
+                  ELF_ST_BIND(0x12) == 1 && ELF_ST_TYPE(0x13) == 3,
+                  "Rust ELF symbol tags");
+RTS_PRIVATE bool ghc_rust_need_got_slot(uint8_t info);
+
+bool needGotSlot(Elf_Sym *symbol) {
+    return ghc_rust_need_got_slot(symbol->st_info);
+}
+#else
 /*
  * Check if we need a global offset table slot for a
  * given symbol
@@ -26,6 +37,7 @@ needGotSlot(Elf_Sym * symbol) {
         || ELF_ST_TYPE(symbol->st_info) == STT_SECTION;
 
 }
+#endif
 
 bool
 makeGot(ObjectCode * oc) {

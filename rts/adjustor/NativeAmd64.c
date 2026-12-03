@@ -9,6 +9,7 @@
 #include "StablePtr.h"
 #include "Adjustor.h"
 #include "AdjustorPool.h"
+#include <stddef.h>
 
 #define DECLARE_ADJUSTOR_TEMPLATE(NAME) \
     extern uint8_t NAME ## _adjustor; \
@@ -22,10 +23,21 @@
 
 /* adjustors to handle calls with less than 6 integer arguments */
 DECLARE_ADJUSTOR_TEMPLATE(simple_ccall);
-static struct AdjustorPool *simple_ccall_pool;
 
 /* adjustors to handle calls with 6 or more integer arguments */
 DECLARE_ADJUSTOR_TEMPLATE(complex_ccall);
+
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+/* See Note [Native adjustor templates] in rts/rust/native_adjustor.rs. */
+GHC_STATIC_ASSERT(sizeof(struct AdjustorContext) == 2 * sizeof(void *),
+                  "AdjustorContext size");
+GHC_STATIC_ASSERT(offsetof(struct AdjustorContext, wptr) == sizeof(void *),
+                  "AdjustorContext function offset");
+GHC_STATIC_ASSERT(sizeof(struct AdjustorTemplate) == 3 * sizeof(void *),
+                  "AdjustorTemplate size");
+#else
+static struct AdjustorPool *simple_ccall_pool;
 static struct AdjustorPool *complex_ccall_pool;
 
 void initAdjustors(void)
@@ -98,3 +110,4 @@ void freeHaskellFunctionPtr(void* ptr)
     free_adjustor(ptr, &context);
     freeStablePtr(context.hptr);
 }
+#endif

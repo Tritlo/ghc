@@ -27,6 +27,28 @@
 #include "sm/Storage.h"
 #include "CNF.h"
 
+static inline bdescr *nonmovingObjectBlock(StgClosure *p)
+{
+    bdescr *bd = Bdescr((P_)p);
+    // See Note [Compact region liveness] in GCAux.c.
+    if (block_get_flags(bd) & BF_COMPACT) {
+        bd = Bdescr((P_)objectGetCompact(p));
+    }
+    return bd;
+}
+
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED)
+GHC_STATIC_ASSERT(BF_LARGE == 2 && BF_MARKED == 8 && BF_COMPACT == 512 &&
+                  BF_NONMOVING_SWEEPING == 2048, "Rust nonmoving liveness flags");
+GHC_STATIC_ASSERT(sizeof(struct NonmovingSegmentInfo) == 4 &&
+                  offsetof(struct NonmovingSegmentInfo, allocator_idx) == 0 &&
+                  offsetof(struct NonmovingSegmentInfo, next_free_snap) == 2,
+                  "Rust nonmoving segment info layout");
+RTS_PRIVATE bool ghc_rust_nonmoving_is_alive(
+    StgClosure *p, uint16_t flags, const struct NonmovingSegmentInfo *segment_info,
+    const struct NonmovingAllocator *allocators, uint8_t epoch);
+#endif
+
 #if defined(THREADED_RTS)
 static void nonmovingResetUpdRemSetQueue (MarkQueue *rset);
 static void nonmovingResetUpdRemSet (UpdRemSet *rset);
@@ -530,7 +552,7 @@ void push_closure (MarkQueue *q,
                    StgClosure **origin)
 {
 #if defined(DEBUG)
-    ASSERT(!HEAP_ALLOCED_GC(p) || (Bdescr((StgPtr) p)->gen == oldest_gen));
+    ASSERT(!HEAP_ALLOCED_GC(p) || (nonmovingObjectBlock(p)->gen == oldest_gen));
     ASSERT(LOOKS_LIKE_CLOSURE_PTR(p));
     // Commenting out: too slow
     // if (RtsFlags.DebugFlags.sanity) {
@@ -608,8 +630,7 @@ void push_fun_srt (MarkQueue *q, const StgInfoTable *info)
 static
 bool check_in_nonmoving_heap(StgClosure *p) {
     if (HEAP_ALLOCED_GC(p)) {
-        // This works for both large and small objects:
-        return block_get_flags(Bdescr((P_)p)) & BF_NONMOVING;
+        return block_get_flags(nonmovingObjectBlock(p)) & BF_NONMOVING;
     } else {
         return true; // a static object
     }
@@ -1055,8 +1076,10 @@ trace_tso (MarkQueue *queue, StgTSO *tso)
     trace_trec_header(queue, tso->trec);
     markQueuePushClosure_(queue, (StgClosure *) tso->stackobj);
     markQueuePushClosure_(queue, (StgClosure *) tso->_link);
-    if (tso->label != NULL) {
-        markQueuePushClosure_(queue, (StgClosure *) tso->label);
+    // See Note [Thread label publication] in ThreadLabels.c.
+    StgArrBytes *label = ACQUIRE_LOAD(&tso->label);
+    if (label != NULL) {
+        markQueuePushClosure_(queue, (StgClosure *) label);
     }
     if (IsBlockInfoClosure(ACQUIRE_LOAD(&tso->why_blocked))) {
         /* This also follows the block_info.prev back-link in
@@ -1381,13 +1404,16 @@ mark_closure (MarkQueue *queue, const StgClosure *p0, StgClosure **origin)
         if (flags & BF_COMPACT) {
             StgCompactNFData *str = objectGetCompact((StgClosure*)p);
             bd = Bdescr((P_)str);
+            // The owner holds the sweep and mark flags. See Note
+            // [Compact region liveness] in GCAux.c.
+            const uint16_t owner_flags = block_get_flags(bd);
 
-            if (! (flags & BF_NONMOVING_SWEEPING)) {
+            if (! (owner_flags & BF_NONMOVING_SWEEPING)) {
                 // Not in the snapshot
                 return;
             }
 
-            if (! (flags & BF_MARKED)) {
+            if (! (owner_flags & BF_MARKED)) {
                 dbl_link_remove(bd, &nonmoving_compact_objects);
                 dbl_link_onto(bd, &nonmoving_marked_compact_objects);
                 StgWord blocks = str->totalW / BLOCK_SIZE_W;
@@ -1899,18 +1925,22 @@ bool nonmovingIsAlive (StgClosure *p)
         return true;
     }
 
-    bdescr *bd = Bdescr((P_)p);
+    bdescr *bd = nonmovingObjectBlock(p);
     uint16_t bd_flags = block_get_flags(bd);
 
     // All non-static objects in the non-moving heap should be marked as
     // BF_NONMOVING
     ASSERT(bd_flags & BF_NONMOVING);
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED)
+    const struct NonmovingSegmentInfo *segment_info = NULL;
+    if (!(bd_flags & (BF_COMPACT | BF_LARGE))) {
+        segment_info = nonmovingSegmentInfo(nonmovingGetSegment((StgPtr) p));
+    }
+    return ghc_rust_nonmoving_is_alive(p, bd_flags, segment_info,
+                                       nonmovingHeap.allocators, nonmovingMarkEpoch);
+#else
     if (bd_flags & (BF_COMPACT | BF_LARGE)) {
-        if (bd_flags & BF_COMPACT) {
-            StgCompactNFData *str = objectGetCompact((StgClosure*)p);
-            bd = Bdescr((P_)str);
-        }
         return (bd_flags & BF_NONMOVING_SWEEPING) == 0
                    // the large object wasn't in the snapshot and therefore wasn't marked
             || (bd_flags & BF_MARKED) != 0;
@@ -1945,6 +1975,7 @@ bool nonmovingIsAlive (StgClosure *p)
             return mark == nonmovingMarkEpoch;
         }
     }
+#endif
 }
 
 // Check whether a snapshotted object is alive. That is for an object that we
@@ -1966,10 +1997,10 @@ static bool nonmovingIsNowAlive (StgClosure *p)
         return true;
     }
 
-    bdescr *bd = Bdescr((P_)p);
+    bdescr *bd = nonmovingObjectBlock(p);
     const uint16_t flags = block_get_flags(bd);
 
-    if (flags & BF_LARGE) {
+    if (flags & (BF_COMPACT | BF_LARGE)) {
         if (flags & BF_PINNED && !(flags & BF_NONMOVING)) {
             // In this case we have a pinned object living in a non-full
             // accumulator block which was not promoted to the nonmoving
@@ -2051,7 +2082,7 @@ bool nonmovingTidyWeaks (struct MarkQueue_ *queue)
         // MarkWeak.c
         bool key_in_nonmoving =
                HEAP_ALLOCED_GC(w->key) &&
-               block_get_flags(Bdescr((StgPtr) w->key)) & BF_NONMOVING;
+               block_get_flags(nonmovingObjectBlock(w->key)) & BF_NONMOVING;
 
         if (!key_in_nonmoving || nonmovingIsNowAlive(w->key)) {
             nonmovingMarkLiveWeak(queue, w);

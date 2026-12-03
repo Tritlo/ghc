@@ -22,6 +22,40 @@
 #include "Weak.h"
 #include "sm/NonMoving.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_RTS_API_GETTERS 1
+#define GHC_RUST_RTS_API_NATIVE 1
+GHC_STATIC_ASSERT(sizeof(HsFunPtr) == sizeof(void *), "HsFunPtr size");
+GHC_STATIC_ASSERT(sizeof(StgWord) == sizeof(uint64_t), "RTS payload word size");
+RTS_PRIVATE void ghc_rust_rts_write_u8(void *payload, uint8_t value);
+RTS_PRIVATE void ghc_rust_rts_write_u16(void *payload, uint16_t value);
+RTS_PRIVATE void ghc_rust_rts_write_u32(void *payload, uint32_t value);
+RTS_PRIVATE void ghc_rust_rts_write_u64(void *payload, uint64_t value);
+RTS_PRIVATE void ghc_rust_rts_write_float(void *payload, HsFloat value);
+RTS_PRIVATE void ghc_rust_rts_write_double(void *payload, HsDouble value);
+RTS_PRIVATE void ghc_rust_rts_write_pointer(void *payload, void *value);
+RTS_PRIVATE void ghc_rust_rts_write_application(void *payload, HaskellObj f, HaskellObj arg);
+RTS_PRIVATE HaskellObj ghc_rust_rts_mk_bool(HsBool value, HaskellObj false_closure,
+                                           HaskellObj true_closure);
+RTS_PRIVATE void ghc_rust_rts_done(void);
+RTS_PRIVATE HsChar ghc_rust_rts_get_char(const void *payload);
+RTS_PRIVATE HsInt ghc_rust_rts_get_int(const void *payload);
+RTS_PRIVATE HsInt8 ghc_rust_rts_get_int8(const void *payload);
+RTS_PRIVATE HsInt16 ghc_rust_rts_get_int16(const void *payload);
+RTS_PRIVATE HsInt32 ghc_rust_rts_get_int32(const void *payload);
+RTS_PRIVATE HsInt64 ghc_rust_rts_get_int64(const void *payload);
+RTS_PRIVATE HsWord ghc_rust_rts_get_word(const void *payload);
+RTS_PRIVATE HsWord8 ghc_rust_rts_get_word8(const void *payload);
+RTS_PRIVATE HsWord16 ghc_rust_rts_get_word16(const void *payload);
+RTS_PRIVATE HsWord32 ghc_rust_rts_get_word32(const void *payload);
+RTS_PRIVATE HsWord64 ghc_rust_rts_get_word64(const void *payload);
+RTS_PRIVATE HsFloat ghc_rust_rts_get_float(const void *payload);
+RTS_PRIVATE HsDouble ghc_rust_rts_get_double(const void *payload);
+RTS_PRIVATE void *ghc_rust_rts_get_pointer(const void *payload);
+RTS_PRIVATE HsBool ghc_rust_rts_get_bool(StgWord tag, StgWord constructor_tag);
+#endif
+
 /* ----------------------------------------------------------------------------
    Building Haskell objects from C datatypes.
    ------------------------------------------------------------------------- */
@@ -35,7 +69,11 @@ rts_mkChar (Capability *cap, HsChar c)
   } else {
     p = (StgClosure *)allocate(cap, CONSTR_sizeW(0,1));
     SET_HDR(p, Czh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+    ghc_rust_rts_write_u64(p->payload, (StgWord)(StgChar)c);
+#else
     p->payload[0] = (StgClosure *)(StgWord)(StgChar)c;
+#endif
   }
   return TAG_CLOSURE(1, p);
 }
@@ -50,7 +88,11 @@ rts_mkInt (Capability *cap, HsInt i)
   } else {
     p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
     SET_HDR(p, Izh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+    ghc_rust_rts_write_u64(p->payload, (StgWord)i);
+#else
     *(StgInt *)p->payload = i;
+#endif
   }
   return TAG_CLOSURE(1, p);
 }
@@ -60,7 +102,11 @@ rts_mkInt8 (Capability *cap, HsInt8 i)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, I8zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u8(p->payload, (StgWord8)i);
+#else
   *(StgInt8 *)p->payload = i;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -69,7 +115,11 @@ rts_mkInt16 (Capability *cap, HsInt16 i)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, I16zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u16(p->payload, (StgWord16)i);
+#else
   *(StgInt16 *)p->payload = i;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -78,7 +128,11 @@ rts_mkInt32 (Capability *cap, HsInt32 i)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, I32zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u32(p->payload, (StgWord32)i);
+#else
   *(StgInt32 *)p->payload = i;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -87,7 +141,11 @@ rts_mkInt64 (Capability *cap, HsInt64 i)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,sizeofW(StgInt64)));
   SET_HDR(p, I64zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u64(p->payload, (StgWord64)i);
+#else
   ASSIGN_Int64((P_)&(p->payload[0]), i);
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -96,7 +154,11 @@ rts_mkWord (Capability *cap, HsWord i)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, Wzh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u64(p->payload, i);
+#else
   *(StgWord *)p->payload = i;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -105,7 +167,11 @@ rts_mkWord8 (Capability *cap, HsWord8 w)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, W8zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u8(p->payload, w);
+#else
   *(StgWord8 *)p->payload = w;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -114,7 +180,11 @@ rts_mkWord16 (Capability *cap, HsWord16 w)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, W16zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u16(p->payload, w);
+#else
   *(StgWord16 *)p->payload = w;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -123,7 +193,11 @@ rts_mkWord32 (Capability *cap, HsWord32 w)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, W32zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u32(p->payload, w);
+#else
   *(StgWord32 *)p->payload = w;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -132,7 +206,11 @@ rts_mkWord64 (Capability *cap, HsWord64 w)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,sizeofW(StgWord64)));
   SET_HDR(p, W64zh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_u64(p->payload, w);
+#else
   ASSIGN_Word64((P_)&(p->payload[0]), w);
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -142,7 +220,11 @@ rts_mkFloat (Capability *cap, HsFloat f)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,1));
   SET_HDR(p, Fzh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_float(p->payload, f);
+#else
   ASSIGN_FLT((P_)p->payload, (StgFloat)f);
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -151,7 +233,11 @@ rts_mkDouble (Capability *cap, HsDouble d)
 {
   StgClosure *p = (StgClosure *)allocate(cap,CONSTR_sizeW(0,sizeofW(StgDouble)));
   SET_HDR(p, Dzh_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_double(p->payload, d);
+#else
   ASSIGN_DBL((P_)p->payload, (StgDouble)d);
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -160,7 +246,11 @@ rts_mkStablePtr (Capability *cap, HsStablePtr s)
 {
   StgClosure *p = (StgClosure *)allocate(cap,sizeofW(StgHeader)+1);
   SET_HDR(p, StablePtr_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_pointer(p->payload, s);
+#else
   p->payload[0] = (StgClosure *)s;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -169,7 +259,11 @@ rts_mkPtr (Capability *cap, HsPtr a)
 {
   StgClosure *p = (StgClosure *)allocate(cap,sizeofW(StgHeader)+1);
   SET_HDR(p, Ptr_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_pointer(p->payload, a);
+#else
   p->payload[0] = (StgClosure *)a;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
@@ -178,18 +272,27 @@ rts_mkFunPtr (Capability *cap, HsFunPtr a)
 {
   StgClosure *p = (StgClosure *)allocate(cap,sizeofW(StgHeader)+1);
   SET_HDR(p, FunPtr_con_info, CCS_SYSTEM);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  ghc_rust_rts_write_pointer(p->payload, (void *)a);
+#else
   p->payload[0] = (StgClosure *)a;
+#endif
   return TAG_CLOSURE(1, p);
 }
 
 HaskellObj
 rts_mkBool (Capability *cap STG_UNUSED, HsBool b)
 {
+#if defined(GHC_RUST_RTS_API_NATIVE)
+  return ghc_rust_rts_mk_bool(b, (StgClosure *)False_closure,
+                            (StgClosure *)True_closure);
+#else
   if (b) {
     return TAG_CLOSURE(2, (StgClosure *)True_closure);
   } else {
     return TAG_CLOSURE(1, (StgClosure *)False_closure);
   }
+#endif
 }
 
 HaskellObj
@@ -208,8 +311,12 @@ rts_apply (Capability *cap, HaskellObj f, HaskellObj arg)
     // and evaluating Haskell code under a hidden cost centre leads to
     // confusing profiling output. (#7753)
     SET_HDR(ap, (StgInfoTable *)&stg_ap_2_upd_info, CCS_MAIN);
+#if defined(GHC_RUST_RTS_API_NATIVE)
+    ghc_rust_rts_write_application(ap->payload, f, arg);
+#else
     ap->payload[0] = f;
     ap->payload[1] = arg;
+#endif
     return (StgClosure *)ap;
 }
 
@@ -228,7 +335,11 @@ rts_getChar (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == Czh_con_info ||
     //        p->header.info == Czh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_char(UNTAG_CLOSURE(p)->payload);
+#else
     return (StgChar)(StgWord)(UNTAG_CLOSURE(p)->payload[0]);
+#endif
 }
 
 HsInt
@@ -237,7 +348,11 @@ rts_getInt (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == Izh_con_info ||
     //        p->header.info == Izh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_int(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsInt *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsInt8
@@ -246,7 +361,11 @@ rts_getInt8 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == I8zh_con_info ||
     //        p->header.info == I8zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_int8(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsInt8 *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsInt16
@@ -255,7 +374,11 @@ rts_getInt16 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == I16zh_con_info ||
     //        p->header.info == I16zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_int16(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsInt16 *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsInt32
@@ -264,7 +387,11 @@ rts_getInt32 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == I32zh_con_info ||
     //        p->header.info == I32zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_int32(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsInt32 *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsInt64
@@ -273,7 +400,11 @@ rts_getInt64 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == I64zh_con_info ||
     //        p->header.info == I64zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_int64(UNTAG_CLOSURE(p)->payload);
+#else
     return PK_Int64((P_)&(UNTAG_CLOSURE(p)->payload[0]));
+#endif
 }
 
 HsWord
@@ -282,7 +413,11 @@ rts_getWord (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == Wzh_con_info ||
     //        p->header.info == Wzh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_word(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsWord *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsWord8
@@ -291,7 +426,11 @@ rts_getWord8 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == W8zh_con_info ||
     //        p->header.info == W8zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_word8(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsWord8 *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsWord16
@@ -300,7 +439,11 @@ rts_getWord16 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == W16zh_con_info ||
     //        p->header.info == W16zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_word16(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsWord16 *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsWord32
@@ -309,7 +452,11 @@ rts_getWord32 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == W32zh_con_info ||
     //        p->header.info == W32zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_word32(UNTAG_CLOSURE(p)->payload);
+#else
     return *(HsWord32 *)(UNTAG_CLOSURE(p)->payload);
+#endif
 }
 
 HsWord64
@@ -318,7 +465,11 @@ rts_getWord64 (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == W64zh_con_info ||
     //        p->header.info == W64zh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_word64(UNTAG_CLOSURE(p)->payload);
+#else
     return PK_Word64((P_)&(UNTAG_CLOSURE(p)->payload[0]));
+#endif
 }
 
 HsFloat
@@ -327,7 +478,11 @@ rts_getFloat (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == Fzh_con_info ||
     //        p->header.info == Fzh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_float(UNTAG_CLOSURE(p)->payload);
+#else
     return (float)(PK_FLT((P_)UNTAG_CLOSURE(p)->payload));
+#endif
 }
 
 HsDouble
@@ -336,7 +491,11 @@ rts_getDouble (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == Dzh_con_info ||
     //        p->header.info == Dzh_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_double(UNTAG_CLOSURE(p)->payload);
+#else
     return (double)(PK_DBL((P_)UNTAG_CLOSURE(p)->payload));
+#endif
 }
 
 HsStablePtr
@@ -345,7 +504,11 @@ rts_getStablePtr (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == StablePtr_con_info ||
     //        p->header.info == StablePtr_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_pointer(UNTAG_CLOSURE(p)->payload);
+#else
     return (StgStablePtr)(UNTAG_CLOSURE(p)->payload[0]);
+#endif
 }
 
 HsPtr
@@ -354,7 +517,11 @@ rts_getPtr (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == Ptr_con_info ||
     //        p->header.info == Ptr_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_pointer(UNTAG_CLOSURE(p)->payload);
+#else
     return (Capability *)(UNTAG_CLOSURE(p)->payload[0]);
+#endif
 }
 
 HsFunPtr
@@ -363,13 +530,24 @@ rts_getFunPtr (HaskellObj p)
     // See comment above:
     // ASSERT(p->header.info == FunPtr_con_info ||
     //        p->header.info == FunPtr_static_info);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    return ghc_rust_rts_get_pointer(UNTAG_CLOSURE(p)->payload);
+#else
     return (void *)(UNTAG_CLOSURE(p)->payload[0]);
+#endif
 }
 
 HsBool
 rts_getBool (HaskellObj p)
 {
     const StgWord tag = GET_CLOSURE_TAG(p);
+#if defined(GHC_RUST_RTS_API_GETTERS)
+    if (tag > 0) {
+        return ghc_rust_rts_get_bool(tag, 0);
+    }
+    const StgInfoTable *info = get_itbl((const StgClosure *)UNTAG_CONST_CLOSURE(p));
+    return ghc_rust_rts_get_bool(0, info->srt);
+#else
     if (tag > 0) {
         return tag - 1;
     }
@@ -382,6 +560,7 @@ rts_getBool (HaskellObj p)
     } else {
         return 1;
     }
+#endif
 }
 
 /* -----------------------------------------------------------------------------
@@ -924,7 +1103,11 @@ void rts_listMiscRoots (ListRootsCb cb STG_UNUSED, void *user STG_UNUSED)
 
 void rts_done (void)
 {
+#if defined(GHC_RUST_RTS_API_NATIVE)
+    ghc_rust_rts_done();
+#else
     freeMyTask();
+#endif
 }
 
 /* -----------------------------------------------------------------------------

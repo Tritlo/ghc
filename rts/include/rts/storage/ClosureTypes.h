@@ -14,6 +14,7 @@
  *
  * If you add or delete any closure types, don't forget to update the following,
  *   - the closure flags table in rts/ClosureFlags.c
+ *   - the Rust closure flags table in rts/rust/closure_flags.rs
  *   - isRetainer in rts/RetainerProfile.c
  *   - the closure_type_names list in rts/Printer.c
  *   - the ClosureType sum type in libraries/ghc-internal/src/GHC/Internal/ClosureTypes.hs

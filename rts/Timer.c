@@ -28,12 +28,20 @@
 #include "RtsSignals.h"
 #include "rts/EventLogWriter.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+RTS_PRIVATE bool ghc_rust_context_switch_tick(int interval);
+#if defined(THREADED_RTS)
+RTS_PRIVATE bool ghc_rust_eventlog_flush_tick(int interval);
+#endif
+#else
 /* ticks left before next pre-emptive context switch */
 static int ticks_to_ctxt_switch = 0;
 
 #if defined(THREADED_RTS)
 /* ticks left before next next forced eventlog flush */
 static int ticks_to_eventlog_flush = 0;
+#endif
 #endif
 
 
@@ -51,20 +59,34 @@ handle_tick(int unused STG_UNUSED)
 
   if (RtsFlags.ConcFlags.ctxtSwitchTicks > 0)
   {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+      if (ghc_rust_context_switch_tick(RtsFlags.ConcFlags.ctxtSwitchTicks)) {
+          contextSwitchAllCapabilities();
+      }
+#else
       ticks_to_ctxt_switch--;
       if (ticks_to_ctxt_switch <= 0) {
           ticks_to_ctxt_switch = RtsFlags.ConcFlags.ctxtSwitchTicks;
           contextSwitchAllCapabilities(); /* schedule a context switch */
       }
+#endif
   }
 #if defined(THREADED_RTS)
   if (eventLogStatus() == EVENTLOG_RUNNING
       && RtsFlags.TraceFlags.eventlogFlushTicks > 0) {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+      if (ghc_rust_eventlog_flush_tick(RtsFlags.TraceFlags.eventlogFlushTicks)) {
+          flushEventLog(NULL);
+      }
+#else
       ticks_to_eventlog_flush--;
       if (ticks_to_eventlog_flush <= 0) {
           ticks_to_eventlog_flush = RtsFlags.TraceFlags.eventlogFlushTicks;
           flushEventLog(NULL);  // Bad or worse: see issue #27250.
       }
+#endif
   }
 #endif
 

@@ -39,6 +39,49 @@
 #include <sys/eventfd.h>
 #endif
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(HAVE_EVENTFD) && defined(EFD_CLOEXEC) && defined(EFD_NONBLOCK)
+
+RTS_PRIVATE int ghc_rust_new_fd_wakeup(int flags, int *fd_r, int *fd_w);
+RTS_PRIVATE void ghc_rust_close_fd_wakeup(int fd);
+RTS_PRIVATE ssize_t ghc_rust_send_fd_wakeup(int fd);
+RTS_PRIVATE ssize_t ghc_rust_collect_fd_wakeup(int fd);
+
+void newFdWakeup(int *wakeup_fd_r, int *wakeup_fd_w)
+{
+    if (RTS_UNLIKELY(ghc_rust_new_fd_wakeup(EFD_CLOEXEC | EFD_NONBLOCK,
+                                             wakeup_fd_r, wakeup_fd_w) < 0)) {
+        sysErrorBelch("newFdWakeup eventfd()");
+        stg_exit(EXIT_FAILURE);
+    }
+}
+
+void closeFdWakeup(int wakeup_fd_r, int wakeup_fd_w)
+{
+    ASSERT(wakeup_fd_r == wakeup_fd_w);
+    ghc_rust_close_fd_wakeup(wakeup_fd_r);
+}
+
+void sendFdWakeup(int wakeup_fd_w)
+{
+    if (RTS_UNLIKELY(ghc_rust_send_fd_wakeup(wakeup_fd_w) < 0)) {
+        if (errno == EAGAIN) return;
+        sysErrorBelch("sendFdWakeup write");
+        stg_exit(EXIT_FAILURE);
+    }
+}
+
+void collectFdWakeup(int wakeup_fd_r)
+{
+    if (RTS_UNLIKELY(ghc_rust_collect_fd_wakeup(wakeup_fd_r) < 0)) {
+        if (errno == EAGAIN) return;
+        sysErrorBelch("collectFdWakeup read");
+        stg_exit(EXIT_FAILURE);
+    }
+}
+
+#else
+
 #if !defined(HAVE_EVENTFD) \
  || (defined(HAVE_EVENTFD) && !(defined(EFD_CLOEXEC) && defined(EFD_NONBLOCK)))
 static void fcntl_CLOEXEC_NONBLOCK(int fd)
@@ -139,3 +182,5 @@ void collectFdWakeup(int wakeup_fd_r)
         stg_exit(EXIT_FAILURE);
     }
 }
+
+#endif

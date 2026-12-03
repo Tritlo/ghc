@@ -26,6 +26,15 @@
 
 #include <string.h> // for memset
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_STATS_TIMES 1
+RTS_PRIVATE void ghc_rust_stats_times(Time current_cpu, Time current_elapsed,
+                                      Time init_cpu, Time init_elapsed,
+                                      Time gc_cpu, Time gc_elapsed,
+                                      Time nonmoving_gc_cpu, Time *out);
+#endif
+
 #if defined(THREADED_RTS)
 // Protects all statistics below
 Mutex stats_mutex;
@@ -1707,6 +1716,12 @@ int getRTSStatsEnabled( void )
     return RtsFlags.GcFlags.giveStats != NO_GC_STATS;
 }
 
+/*
+Note [RTS statistics snapshot]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The lock protects the copy of stats. Use fields from that copy after
+releasing the lock. A concurrent GC can update stats before the clock read.
+*/
 void getRTSStats( RTSStats *s )
 {
     Time current_elapsed = 0;
@@ -1717,13 +1732,22 @@ void getRTSStats( RTSStats *s )
     RELEASE_LOCK(&stats_mutex);
 
     getProcessTimes(&current_cpu, &current_elapsed);
+#if defined(GHC_RUST_STATS_TIMES)
+    Time times[4];
+    ghc_rust_stats_times(current_cpu, current_elapsed,
+                         end_init_cpu, end_init_elapsed,
+                         s->gc_cpu_ns, s->gc_elapsed_ns,
+                         s->nonmoving_gc_cpu_ns, times);
+    s->cpu_ns = times[0];
+    s->elapsed_ns = times[1];
+    s->mutator_cpu_ns = times[2];
+    s->mutator_elapsed_ns = times[3];
+#else
     s->cpu_ns = current_cpu - end_init_cpu;
     s->elapsed_ns = current_elapsed - end_init_elapsed;
-
-    s->mutator_cpu_ns = current_cpu - end_init_cpu - stats.gc_cpu_ns -
-        stats.nonmoving_gc_cpu_ns;
-    s->mutator_elapsed_ns = current_elapsed - end_init_elapsed -
-        stats.gc_elapsed_ns;
+    s->mutator_cpu_ns = s->cpu_ns - s->gc_cpu_ns - s->nonmoving_gc_cpu_ns;
+    s->mutator_elapsed_ns = s->elapsed_ns - s->gc_elapsed_ns;
+#endif
 }
 
 /* -----------------------------------------------------------------------------

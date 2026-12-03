@@ -36,10 +36,20 @@ and C resources. Failure to do so will result in memory leaks on both the C and
 Haskell side.
 */
 
+#include "Rts.h"
 #include "Adjustor.h"
+
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_ADJUSTOR_ARGS 1
+RTS_PRIVATE int ghc_rust_total_argument_size(const char *typeString);
+#endif
 
 int totalArgumentSize(const char *typeString)
 {
+#if defined(GHC_RUST_ADJUSTOR_ARGS)
+    return ghc_rust_total_argument_size(typeString);
+#else
     int sz = 0;
     while(*typeString)
     {
@@ -63,4 +73,5 @@ int totalArgumentSize(const char *typeString)
         }
     }
     return sz;
+#endif
 }

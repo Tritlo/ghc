@@ -61,4 +61,7 @@
 
 // This captures the symbols provided by ghc-internal which
 // are needed by the RTS.
+#if !defined(USE_RUST_RTS) || \
+    !defined(linux_HOST_OS) || !defined(x86_64_HOST_ARCH)
 HsIface *ghc_hs_iface = NULL;
+#endif

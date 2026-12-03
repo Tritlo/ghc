@@ -9,6 +9,8 @@
 #include "rts/PosixSource.h"
 #include "Rts.h"
 
+#if !defined(USE_RUST_RTS) || \
+    !defined(linux_HOST_OS) || !defined(x86_64_HOST_ARCH)
 const StgWord16 closure_flags[] = {
 
 /* ToDo: some of these flags seem to be duplicated.
@@ -90,6 +92,7 @@ const StgWord16 closure_flags[] = {
  [CONTINUATION]         =  (_HNF|     _NS|         _UPT                 ),
  [ANN_FRAME]            =  (     _BTM|                             _FRM ),
 };
+#endif
 
 #if N_CLOSURE_TYPES != 66
 #error Closure types changed: update ClosureFlags.c!

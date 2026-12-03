@@ -32,6 +32,53 @@ typedef struct _ProddableBlock {
     uintptr_t end;    // inclusive
 } ProddableBlock;
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+GHC_STATIC_ASSERT(sizeof(ProddableBlock) == 16 &&
+                  sizeof(ProddableBlockSet) == 24 &&
+                  offsetof(ProddableBlockSet, size) == 0 &&
+                  offsetof(ProddableBlockSet, capacity) == 8 &&
+                  offsetof(ProddableBlockSet, data) == 16,
+                  "Rust proddable block layout");
+RTS_PRIVATE void ghc_rust_init_proddable_blocks(ProddableBlockSet *set);
+RTS_PRIVATE void ghc_rust_free_proddable_blocks(ProddableBlockSet *set);
+RTS_PRIVATE bool ghc_rust_contains_proddable_span(
+    const ProddableBlockSet *set, uintptr_t start, uintptr_t end);
+RTS_PRIVATE bool ghc_rust_add_proddable_block(
+    ProddableBlockSet *set, uintptr_t start, size_t size);
+
+void initProddableBlockSet(ProddableBlockSet *set)
+{
+    ghc_rust_init_proddable_blocks(set);
+}
+
+void freeProddableBlocks(ProddableBlockSet *set)
+{
+    ghc_rust_free_proddable_blocks(set);
+}
+
+bool containsSpan(const ProddableBlockSet *set, uintptr_t start, uintptr_t end)
+{
+    return ghc_rust_contains_proddable_span(set, start, end);
+}
+
+void checkProddableBlock(const ProddableBlockSet *set, void *addr, size_t size)
+{
+    if (!ghc_rust_contains_proddable_span(
+            set, (uintptr_t) addr, (uintptr_t) addr + size)) {
+        barf("checkProddableBlock: invalid fixup in runtime linker: %p", addr);
+    }
+}
+
+void addProddableBlock(ProddableBlockSet *set, void *start_ptr, size_t size)
+{
+    if (!ghc_rust_add_proddable_block(set, (uintptr_t) start_ptr, size)) {
+        barf("addProddableBlock: address range wraps: %p", start_ptr);
+    }
+}
+
+#else
+
 void
 initProddableBlockSet ( ProddableBlockSet* set )
 {
@@ -71,10 +118,12 @@ findLower(const ProddableBlockSet *set, uintptr_t value)
 bool
 containsSpan ( const ProddableBlockSet *set, uintptr_t start, uintptr_t end )
 {
-    size_t i = findLower(set, start+1);
-    return i > 0
-      && set->data[i-1].start <= start
-      && end <= set->data[i-1].end;
+    if (end < start) return false;
+    size_t i = findLower(set, start);
+    if (i < set->size && set->data[i].start == start) {
+        return end <= set->data[i].end;
+    }
+    return i > 0 && end <= set->data[i-1].end;
 }
 
 void
@@ -103,11 +152,15 @@ void
 addProddableBlock ( ProddableBlockSet* set, void* start_ptr, size_t size )
 {
     const uintptr_t start = (uintptr_t) start_ptr;
+    if (size > UINTPTR_MAX - start) {
+        barf("addProddableBlock: address range wraps: %p", start_ptr);
+    }
     const uintptr_t end = (uintptr_t) start + size;
     size_t i = findLower(set, start);
 
     // check previous interval if it is overlapping or adjacent
-    if (i > 0 && start <= set->data[i-1].end + 1) {
+    if (i > 0 && (start <= set->data[i-1].end ||
+                  start == set->data[i-1].end + 1)) {
         // merge with left interval
         i--;
         if (end > set->data[i].end) {
@@ -124,8 +177,12 @@ addProddableBlock ( ProddableBlockSet* set, void* start_ptr, size_t size )
 
     // coalesce overlaps on right
     size_t j = i;
-    while (j < set->size && set->data[j].start <= set->data[i].end + 1) {
-        set->data[i].end = set->data[j].end;
+    while (j < set->size &&
+           (set->data[j].start <= set->data[i].end ||
+            set->data[j].start == set->data[i].end + 1)) {
+        if (set->data[j].end > set->data[i].end) {
+            set->data[i].end = set->data[j].end;
+        }
         j++;
     }
 
@@ -134,4 +191,6 @@ addProddableBlock ( ProddableBlockSet* set, void* start_ptr, size_t size )
         set->size -= j - i - 1;
     }
 }
+
+#endif
 

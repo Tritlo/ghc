@@ -17,6 +17,13 @@
 #include "sm/Storage.h"
 #include "CloneStack.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_MESSAGE_INBOX 1
+RTS_PRIVATE void ghc_rust_enqueue_message(Message **inbox,
+                                          Message **link, Message *msg);
+#endif
+
 /* ----------------------------------------------------------------------------
    Send a message to another Capability
    ------------------------------------------------------------------------- */
@@ -42,8 +49,12 @@ void sendMessage(Capability *from_cap, Capability *to_cap, Message *msg)
     }
 #endif
 
+#if defined(GHC_RUST_MESSAGE_INBOX)
+    ghc_rust_enqueue_message(&to_cap->inbox, &msg->link, msg);
+#else
     msg->link = to_cap->inbox;
     RELAXED_STORE(&to_cap->inbox, msg);
+#endif
 
     recordClosureMutated(from_cap,(StgClosure*)msg);
 

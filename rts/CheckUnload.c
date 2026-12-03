@@ -127,6 +127,17 @@ typedef struct {
     OCSectionIndex *indices;
 } OCSectionIndices;
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+GHC_STATIC_ASSERT(sizeof(OCSectionIndex) == 24 &&
+                  offsetof(OCSectionIndex, start) == 0 &&
+                  offsetof(OCSectionIndex, end) == 8 &&
+                  offsetof(OCSectionIndex, oc) == 16,
+                  "Rust object section index layout");
+RTS_PRIVATE int ghc_rust_find_section_idx(const OCSectionIndex *indices,
+                                           int n_sections, uintptr_t addr);
+#endif
+
 // List of currently live objects. Moved to `old_objects` before unload check.
 // Marked objects moved back to this list in `markObjectLive`. Remaining objects
 // are freed at the end of `checkUnload`.
@@ -357,6 +368,11 @@ static void removeRemovedOCSections(OCSectionIndices *s_indices) {
 static int findSectionIdx(OCSectionIndices *s_indices, const void *addr) {
     ASSERT(s_indices->sorted);
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    return ghc_rust_find_section_idx(s_indices->indices,
+                                      s_indices->n_sections, (uintptr_t) addr);
+#else
     W_ w_addr = (W_)addr;
     if (s_indices->n_sections <= 0) {
         return -1;
@@ -380,6 +396,7 @@ static int findSectionIdx(OCSectionIndices *s_indices, const void *addr) {
         return left;
     }
     return -1;
+#endif
 }
 
 static ObjectCode *findOC(OCSectionIndices *s_indices, const void *addr) {

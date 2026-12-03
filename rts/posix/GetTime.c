@@ -55,13 +55,47 @@ void initializeTimer(void)
 #endif
 }
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH) && \
+    defined(HAVE_CLOCK_GETTIME)
+#define GHC_RUST_POSIX_CLOCK 1
+GHC_STATIC_ASSERT(sizeof(clockid_t) == sizeof(int) &&
+                  sizeof(struct timespec) == 16 &&
+                  offsetof(struct timespec, tv_sec) == 0 &&
+                  offsetof(struct timespec, tv_nsec) == 8,
+                  "Rust timespec layout");
+GHC_STATIC_ASSERT(sizeof(struct timeval) == 16 &&
+                  offsetof(struct timeval, tv_sec) == 0 &&
+                  offsetof(struct timeval, tv_usec) == 8 &&
+                  sizeof(struct rusage) == 144 &&
+                  offsetof(struct rusage, ru_utime) == 0 &&
+                  offsetof(struct rusage, ru_stime) == 16 &&
+                  offsetof(struct rusage, ru_majflt) == 72,
+                  "Rust resource usage layout");
+RTS_PRIVATE int ghc_rust_clock_time_ns(clockid_t clock, StgWord64 *out);
+RTS_PRIVATE bool ghc_rust_thread_cpu_clock_usable(void);
+RTS_PRIVATE bool ghc_rust_process_cpu_clock_usable(int sc_cputime);
+RTS_PRIVATE Time ghc_rust_process_cpu_time_fallback(int who);
+RTS_PRIVATE void ghc_rust_unix_epoch_time(StgWord64 *sec, StgWord32 *nsec);
+RTS_PRIVATE W_ ghc_rust_page_faults(int who);
+#endif
+
 #if defined(HAVE_CLOCK_GETTIME)
 static Time getClockTime(clockid_t clock)
 {
+#if defined(GHC_RUST_POSIX_CLOCK)
+    StgWord64 nsec;
+    int res = ghc_rust_clock_time_ns(clock, &nsec);
+#else
     struct timespec ts;
     int res = clock_gettime(clock, &ts);
+#endif
     if (res == 0) {
+#if defined(GHC_RUST_POSIX_CLOCK)
+        return (Time)nsec;
+#else
         return SecondsToTime(ts.tv_sec) + NSToTime(ts.tv_nsec);
+#endif
     } else {
         sysErrorBelch("clock_gettime");
         stg_exit(EXIT_FAILURE);
@@ -94,10 +128,16 @@ Time getCurrentThreadCPUTime(void)
 #elif defined(HAVE_CLOCK_GETTIME)        &&  \
        defined(CLOCK_PROCESS_CPUTIME_ID) &&  \
        defined(HAVE_SYSCONF)
+#if defined(GHC_RUST_POSIX_CLOCK)
+    if (!ghc_rust_thread_cpu_clock_usable()) {
+        sysErrorBelch("getCurrentThreadCPUTime: no supported");
+        stg_exit(EXIT_FAILURE);
+    }
+#else
     static bool have_checked_usability = false;
     // The RELAXED operation is fine here as it's okay if we do the check below
     // more than once.
-    if (!RELAXED_LOAD(&have_checked_usability)) {
+    if (!RELAXED_LOAD_ALWAYS(&have_checked_usability)) {
         // The Linux clock_getres(2) manpage claims that some early versions of
         // Linux will return values which are uninterpretable in the presence
         // of migration across CPUs. They claim that clock_getcpuclockid(0)
@@ -107,8 +147,9 @@ Time getCurrentThreadCPUTime(void)
             sysErrorBelch("getCurrentThreadCPUTime: no supported");
             stg_exit(EXIT_FAILURE);
         }
-        RELAXED_STORE(&have_checked_usability, true);
+        RELAXED_STORE_ALWAYS(&have_checked_usability, true);
     }
+#endif
     return getClockTime(CLOCK_THREAD_CPUTIME_ID);
 #else
 #error I know of no means to find the CPU time of current thread on this platform.
@@ -122,30 +163,56 @@ Time getProcessCPUTime(void)
        defined(_SC_CPUTIME)              &&  \
        defined(CLOCK_PROCESS_CPUTIME_ID) &&  \
        defined(HAVE_SYSCONF)
-    static int checked_sysconf = 0;
-    static int sysconf_result = 0;
-
-    if (!checked_sysconf) {
-        sysconf_result = sysconf(_SC_CPUTIME);
-        checked_sysconf = 1;
+#if defined(GHC_RUST_POSIX_CLOCK)
+    if (ghc_rust_process_cpu_clock_usable(_SC_CPUTIME)) {
+        return getClockTime(CLOCK_PROCESS_CPUTIME_ID);
     }
-    if (sysconf_result != -1) {
+#else
+    /*
+     * Note [Process CPU clock support cache]
+     * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     * sysconf(_SC_CPUTIME) returns -1 or a positive version. Its result does
+     * not change during the process lifetime. The value -2 means unchecked.
+     * Several OS threads can run this check at the same time. Use atomic
+     * access in every RTS way. Relaxed order is sufficient because this value
+     * does not publish other data.
+     */
+    static int sysconf_result = -2;
+    int result = RELAXED_LOAD_ALWAYS(&sysconf_result);
+
+    if (result == -2) {
+        result = sysconf(_SC_CPUTIME);
+        RELAXED_STORE_ALWAYS(&sysconf_result, result);
+    }
+    if (result != -1) {
         return getClockTime(CLOCK_PROCESS_CPUTIME_ID);
     }
 #endif
+#endif
 
     // fallback to getrusage
+#if defined(GHC_RUST_POSIX_CLOCK)
+    return ghc_rust_process_cpu_time_fallback(RUSAGE_SELF);
+#else
     {
         struct rusage t;
         getrusage(RUSAGE_SELF, &t);
         return SecondsToTime(t.ru_utime.tv_sec + t.ru_stime.tv_sec)
                 + USToTime(t.ru_utime.tv_usec + t.ru_stime.tv_usec);
     }
+#endif
 }
 
 StgWord64 getMonotonicNSec(void)
 {
-#if defined(HAVE_CLOCK_GETTIME)
+#if defined(GHC_RUST_POSIX_CLOCK)
+    StgWord64 nsec;
+    if (ghc_rust_clock_time_ns(CLOCK_ID, &nsec) != 0) {
+        sysErrorBelch("clock_gettime");
+        stg_exit(EXIT_FAILURE);
+    }
+    return nsec;
+#elif defined(HAVE_CLOCK_GETTIME)
     return getClockTime(CLOCK_ID);
 
 #elif defined(darwin_HOST_OS)
@@ -230,7 +297,9 @@ void getProcessTimes(Time *user, Time *elapsed)
 
 void getUnixEpochTime(StgWord64 *sec, StgWord32 *nsec)
 {
-#if defined(HAVE_GETTIMEOFDAY)
+#if defined(GHC_RUST_POSIX_CLOCK)
+    ghc_rust_unix_epoch_time(sec, nsec);
+#elif defined(HAVE_GETTIMEOFDAY)
     struct timeval tv;
     gettimeofday(&tv, (struct timezone *) NULL);
     *sec  = tv.tv_sec;
@@ -249,6 +318,8 @@ getPageFaults(void)
 {
 #if !defined(HAVE_GETRUSAGE) || defined(haiku_HOST_OS)
     return 0;
+#elif defined(GHC_RUST_POSIX_CLOCK)
+    return ghc_rust_page_faults(RUSAGE_SELF);
 #else
     struct rusage t;
     getrusage(RUSAGE_SELF, &t);

@@ -2181,6 +2181,11 @@ static void initStatsFile (FILE *f)
  * given zero (e.g. "-M0") is accepted as well.
 -------------------------------------------------------------------------- */
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+RTS_PRIVATE StgWord64 ghc_rust_rts_size_unit(uint8_t suffix, size_t word_size);
+#endif
+
 static StgWord64
 decodeSize(const char *flag, uint32_t offset, StgWord64 min, StgWord64 max,
            bool allow_zero)
@@ -2206,6 +2211,14 @@ decodeSize(const char *flag, uint32_t offset, StgWord64 min, StgWord64 max,
         }
 
         StgWord64 unit;
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+        unit = ghc_rust_rts_size_unit((uint8_t)*end, sizeof(W_));
+        if (unit == 0) {
+            errorBelch("error in RTS option %s: unknown unit suffix '%c'", flag, *end);
+            stg_exit(EXIT_FAILURE);
+        }
+#else
         switch (*end) {
         case 't':
         case 'T':
@@ -2236,6 +2249,7 @@ decodeSize(const char *flag, uint32_t offset, StgWord64 min, StgWord64 max,
             errorBelch("error in RTS option %s: unknown unit suffix '%c'", flag, *end);
             stg_exit(EXIT_FAILURE);
         }
+#endif
 
         m *= unit;
     }

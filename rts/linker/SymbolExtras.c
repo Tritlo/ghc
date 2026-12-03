@@ -20,6 +20,16 @@
 #include "linker/SymbolExtras.h"
 #include "linker/M32Alloc.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+GHC_STATIC_ASSERT(sizeof(SymbolExtra) == 16 &&
+                  offsetof(SymbolExtra, addr) == 0 &&
+                  offsetof(SymbolExtra, jumpIsland) == 8,
+                  "Rust symbol extra layout");
+RTS_PRIVATE void ghc_rust_make_symbol_extra(SymbolExtra *extra,
+                                             unsigned long target);
+#endif
+
 #if defined(OBJFORMAT_ELF)
 #  include "linker/Elf.h"
 #elif defined(OBJFORMAT_MACHO)
@@ -181,6 +191,10 @@ SymbolExtra* makeSymbolExtra( ObjectCode const* oc,
     extra->jumpIsland.bctr        = 0x4e800420;
 #endif /* powerpc_HOST_ARCH */
 #if defined(x86_64_HOST_ARCH)
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS)
+    ghc_rust_make_symbol_extra(extra, target);
+#else
     // jmp *-14(%rip)
     // 0xFF 25 is opcode + ModRM of near absolute indirect jump
     // Two bytes trailing padding, needed for TLSGD GOT entries
@@ -188,6 +202,7 @@ SymbolExtra* makeSymbolExtra( ObjectCode const* oc,
     static uint8_t jmp[] = { 0xFF, 0x25, 0xF2, 0xFF, 0xFF, 0xFF, 0x00, 0x00 };
     extra->addr = target;
     memcpy(extra->jumpIsland, jmp, 8);
+#endif
 #endif /* x86_64_HOST_ARCH */
 #if defined(riscv64_HOST_ARCH)
     // Fake GOT entry (used like GOT, but located in symbol extras)

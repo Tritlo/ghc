@@ -15,6 +15,14 @@
 #include "Capability.h"
 #include "NonMovingAllocate.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH) && \
+    !defined(NAIVE_ADVANCE_FREE)
+RTS_PRIVATE uint16_t ghc_rust_advance_next_free(const uint8_t *bitmap,
+                                                 uint16_t current,
+                                                 unsigned int block_count);
+#endif
+
 enum AllocLockMode { NO_LOCK, ALLOC_SPIN_LOCK, SM_LOCK };
 
 static struct NonmovingSegment *nonmovingAllocSegment(enum AllocLockMode mode, uint32_t node);
@@ -151,7 +159,12 @@ static bool advance_next_free(struct NonmovingSegment *seg, const unsigned int b
 {
     const uint8_t *bitmap = seg->bitmap;
     ASSERT(blk_count == nonmovingSegmentBlockCount(seg));
-#if defined(NAIVE_ADVANCE_FREE)
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH) && \
+    !defined(NAIVE_ADVANCE_FREE)
+    seg->next_free = ghc_rust_advance_next_free(bitmap, seg->next_free, blk_count);
+    return seg->next_free == blk_count;
+#elif defined(NAIVE_ADVANCE_FREE)
     // reference implementation
     for (unsigned int i = seg->next_free+1; i < blk_count; i++) {
         if (!bitmap[i]) {

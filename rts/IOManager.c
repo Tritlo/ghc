@@ -104,6 +104,40 @@ GHC_STATIC_ASSERT(sizeof(StgAsyncIOOp)
 /* Global var to tell us which I/O manager impl we are using */
 IOManagerType iomgr_type;
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_IO_MANAGER_NAMES 1
+GHC_STATIC_ASSERT(sizeof(IO_MANAGER_FLAG) == sizeof(int), "I/O manager flag size");
+GHC_STATIC_ASSERT(IO_MNGR_FLAG_AUTO == 0 && IO_MNGR_FLAG_SELECT == 1 &&
+                  IO_MNGR_FLAG_SELECTBIS == 2 && IO_MNGR_FLAG_POLL == 3 &&
+                  IO_MNGR_FLAG_MIO == 4 && IO_MNGR_FLAG_WINIO == 5 &&
+                  IO_MNGR_FLAG_WIN32_LEGACY == 6, "I/O manager flag values");
+GHC_STATIC_ASSERT(IOManagerAvailable == 0 && IOManagerUnavailable == 1 &&
+                  IOManagerUnrecognised == 2, "I/O manager parse results");
+RTS_PRIVATE int ghc_rust_parse_io_manager_flag(const char *name, int *flag,
+                                                uint32_t available);
+#if defined(THREADED_RTS) && defined(IOMGR_ENABLED_MIO_POSIX) && \
+    !defined(IOMGR_ENABLED_SELECT) && !defined(IOMGR_ENABLED_SELECTBIS) && \
+    !defined(IOMGR_ENABLED_POLL) && !defined(IOMGR_ENABLED_MIO_WIN32) && \
+    !defined(IOMGR_ENABLED_WINIO) && !defined(IOMGR_ENABLED_WIN32_LEGACY)
+#define GHC_RUST_IO_MANAGER_SELECT 1
+#define GHC_RUST_IO_MANAGER_THREADED true
+GHC_STATIC_ASSERT(IO_MANAGER_MIO_POSIX == 0, "threaded I/O manager values");
+#elif !defined(THREADED_RTS) && defined(IOMGR_ENABLED_SELECT) && \
+      defined(IOMGR_ENABLED_SELECTBIS) && defined(IOMGR_ENABLED_POLL) && \
+      !defined(IOMGR_ENABLED_MIO_POSIX) && !defined(IOMGR_ENABLED_MIO_WIN32) && \
+      !defined(IOMGR_ENABLED_WINIO) && !defined(IOMGR_ENABLED_WIN32_LEGACY)
+#define GHC_RUST_IO_MANAGER_SELECT 1
+#define GHC_RUST_IO_MANAGER_THREADED false
+GHC_STATIC_ASSERT(IO_MANAGER_SELECT == 0 && IO_MANAGER_SELECTBIS == 1 &&
+                  IO_MANAGER_POLL == 2, "nonthreaded I/O manager values");
+#endif
+#if defined(GHC_RUST_IO_MANAGER_SELECT)
+RTS_PRIVATE int ghc_rust_select_io_manager(int flag, bool threaded);
+RTS_PRIVATE char *ghc_rust_show_io_manager(int type, bool threaded);
+#endif
+#endif
+
 #if defined(mingw32_HOST_OS)
 /* Global var (only on Windows) that is exported to be shared with the I/O code
  * in the base library to tell us which style of I/O manager we are using: one
@@ -115,6 +149,23 @@ bool rts_IOManagerIsWin32Native = false;
 enum IOManagerAvailability
 parseIOManagerFlag(const char *iomgrstr, IO_MANAGER_FLAG *flag)
 {
+#if defined(GHC_RUST_IO_MANAGER_NAMES)
+    uint32_t available = 0;
+#if defined(IOMGR_ENABLED_SELECT)
+    available |= 1U << IO_MNGR_FLAG_SELECT;
+#endif
+#if defined(IOMGR_ENABLED_SELECTBIS)
+    available |= 1U << IO_MNGR_FLAG_SELECTBIS;
+#endif
+#if defined(IOMGR_ENABLED_POLL)
+    available |= 1U << IO_MNGR_FLAG_POLL;
+#endif
+#if defined(IOMGR_ENABLED_MIO_POSIX)
+    available |= 1U << IO_MNGR_FLAG_MIO;
+#endif
+    return (enum IOManagerAvailability)
+        ghc_rust_parse_io_manager_flag(iomgrstr, (int *)flag, available);
+#else
     if (strcmp("select", iomgrstr) == 0) {
 #if defined(IOMGR_ENABLED_SELECT)
         *flag = IO_MNGR_FLAG_SELECT;
@@ -209,6 +260,7 @@ parseIOManagerFlag(const char *iomgrstr, IO_MANAGER_FLAG *flag)
     else {
         return IOManagerUnrecognised;
     }
+#endif
 }
 
 /* Based on the I/O manager RTS flag, select an I/O manager to use.
@@ -221,6 +273,14 @@ parseIOManagerFlag(const char *iomgrstr, IO_MANAGER_FLAG *flag)
  */
 void selectIOManager(void)
 {
+#if defined(GHC_RUST_IO_MANAGER_SELECT)
+    int selected = ghc_rust_select_io_manager(RtsFlags.MiscFlags.ioManager,
+                                               GHC_RUST_IO_MANAGER_THREADED);
+    if (selected < 0) {
+        barf("selectIOManager: %d", RtsFlags.MiscFlags.ioManager);
+    }
+    iomgr_type = (IOManagerType)selected;
+#else
     switch (RtsFlags.MiscFlags.ioManager) {
         case IO_MNGR_FLAG_AUTO:
 #if defined(THREADED_RTS)
@@ -297,6 +357,7 @@ void selectIOManager(void)
         default:
           barf("selectIOManager: %d", RtsFlags.MiscFlags.ioManager);
     }
+#endif
 
 #if defined(mingw32_HOST_OS)
     rts_IOManagerIsWin32Native = iomgr_type == IO_MANAGER_WINIO;
@@ -306,6 +367,14 @@ void selectIOManager(void)
 
 char * showIOManager(void)
 {
+#if defined(GHC_RUST_IO_MANAGER_SELECT)
+    char *name = ghc_rust_show_io_manager(iomgr_type,
+                                          GHC_RUST_IO_MANAGER_THREADED);
+    if (name == NULL) {
+        barf("showIOManager: %d", iomgr_type);
+    }
+    return name;
+#else
     switch (iomgr_type) {
 #if defined(IOMGR_ENABLED_SELECT)
         case IO_MANAGER_SELECT:
@@ -338,6 +407,7 @@ char * showIOManager(void)
         default:
           barf("showIOManager: %d", iomgr_type);
     }
+#endif
 }
 
 /* Allocate a CapIOManager for a given Capability. Having this helps us keep

@@ -1,6 +1,8 @@
 #if !defined(arm_HOST_ARCH)
 #include "Rts.h"
 
+#if !defined(USE_RUST_RTS) || defined(TSAN_ENABLED)
+
 // Fallbacks for atomic primops on byte arrays. The builtins used
 // below are supported on both GCC and LLVM.
 //
@@ -242,5 +244,7 @@ void hs_atomicwrite64(StgWord x, StgWord64 val)
 {
   __atomic_store_n((StgWord64 *) x, (StgWord64) val, __ATOMIC_SEQ_CST);
 }
+
+#endif
 
 #endif

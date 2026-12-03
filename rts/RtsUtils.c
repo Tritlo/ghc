@@ -40,6 +40,18 @@ extern char *ctime_r(const time_t *, char *);
 #include <stdarg.h>
 #include <stdio.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_RTS_UTILS 1
+RTS_PRIVATE void ghc_rust_drop_extension(char *path, const char *extension);
+GHC_STATIC_ASSERT(sizeof(Time) == sizeof(int64_t) && TIME_RESOLUTION == 1000000000,
+                  "RTS time representation");
+GHC_STATIC_ASSERT(sizeof(struct timespec) == 2 * sizeof(int64_t) &&
+                  offsetof(struct timespec, tv_nsec) == sizeof(int64_t),
+                  "native timespec layout");
+RTS_PRIVATE int ghc_rust_rts_sleep(Time delay, int interrupted);
+#endif
+
 #if defined(HAVE_SIGNAL_H)
 #include <signal.h>
 #endif
@@ -111,6 +123,7 @@ stgCallocBytes (size_t count, size_t size, char *msg)
 }
 
 /* borrowed from the MUSL libc project */
+#if !defined(GHC_RUST_RTS_UTILS)
 char *stgStrndup(const char *s, size_t n)
 {
     size_t l = strnlen(s, n);
@@ -120,6 +133,7 @@ char *stgStrndup(const char *s, size_t n)
     d[l] = 0;
     return d;
 }
+#endif
 
 
 /* To simplify changing the underlying allocator used
@@ -215,7 +229,9 @@ exitHeapOverflow(void)
  * only have millisecond precision. */
 int rtsSleep(Time t)
 {
-#if defined(_WIN32)
+#if defined(GHC_RUST_RTS_UTILS)
+    return ghc_rust_rts_sleep(t, EINTR);
+#elif defined(_WIN32)
     // N.B. we can't use nanosleep on Windows as it would incur a pthreads
     // dependency. See #18272.
     Sleep(TimeToMS(t));
@@ -259,6 +275,7 @@ time_str(void)
    Print large numbers, with punctuation.
    -------------------------------------------------------------------------- */
 
+#if !defined(GHC_RUST_RTS_UTILS)
 char *
 showStgWord64(StgWord64 x, char *s, bool with_commas)
 {
@@ -330,6 +347,7 @@ showStgWord64(StgWord64 x, char *s, bool with_commas)
     }
     return s;
 }
+#endif
 
 
 // Can be used as a breakpoint to set on every heap check failure.
@@ -472,6 +490,9 @@ void checkFPUStack(void)
 
 // Drop the given extension from a filepath.
 void dropExtension(char *path, const char *extension) {
+#if defined(GHC_RUST_RTS_UTILS)
+    ghc_rust_drop_extension(path, extension);
+#else
     int ext_len = strlen(extension);
     int path_len = strlen(path);
     if (ext_len < path_len) {
@@ -480,4 +501,5 @@ void dropExtension(char *path, const char *extension) {
             *s = '\0';
         }
     }
+#endif
 }

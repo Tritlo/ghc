@@ -15,6 +15,13 @@
 #include <assert.h>
 #include <fs_rts.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+/* See Note [HPC numeric stream] in rts/rust/hpc_word.rs. */
+#define GHC_RUST_HPC_WORD 1
+RTS_PRIVATE StgWord64 ghc_rust_hpc_expect_word64(FILE *file, int *current);
+#endif
+
 #if defined(HAVE_SYS_TYPES_H)
 #include <sys/types.h>
 #endif
@@ -96,12 +103,16 @@ static char *expectString(void) {
 }
 
 static StgWord64 expectWord64(void) {
+#if defined(GHC_RUST_HPC_WORD)
+  return ghc_rust_hpc_expect_word64(tixFile, &tix_ch);
+#else
   StgWord64 tmp = 0;
   while (isdigit(tix_ch)) {
     tmp = tmp * 10 + (tix_ch -'0');
     tix_ch = getc(tixFile);
   }
   return tmp;
+#endif
 }
 
 static void

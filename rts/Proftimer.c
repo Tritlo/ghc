@@ -14,6 +14,16 @@
 #include "Capability.h"
 #include "Trace.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_PROF_TIMER 1
+RTS_PRIVATE void ghc_rust_prof_timer_init(int interval);
+RTS_PRIVATE bool ghc_rust_heap_prof_tick(int interval);
+#if defined(TICKY_TICKY) && defined(TRACING)
+RTS_PRIVATE bool ghc_rust_ticky_sample_tick(int interval);
+#endif
+#endif
+
 /*
  * N.B. These flags must all always be accessed via atomics since even in the
  * non-threaded runtime the timer may be provided by way of a signal.
@@ -32,12 +42,16 @@ counter is currently counting down. This is paused, for example, in Schedule.c. 
 
 // Sampling of Ticky-Ticky profiler to eventlog
 #if defined(TICKY_TICKY) && defined(TRACING)
+#if !defined(GHC_RUST_PROF_TIMER)
 static int ticks_to_ticky_sample = 0;
+#endif
 bool performTickySample = false;
 #endif
 
 // Number of ticks until next heap census
+#if !defined(GHC_RUST_PROF_TIMER)
 static int ticks_to_heap_profile;
+#endif
 
 // Time for a heap profile on the next context switch
 bool performHeapProfile;
@@ -103,7 +117,11 @@ initProfTimer( void )
 {
     RELAXED_STORE_ALWAYS(&performHeapProfile, false);
 
+#if defined(GHC_RUST_PROF_TIMER)
+    ghc_rust_prof_timer_init(RtsFlags.ProfFlags.heapProfileIntervalTicks);
+#else
     ticks_to_heap_profile = RtsFlags.ProfFlags.heapProfileIntervalTicks;
+#endif
 
     /* This might look a bit strange but the heap profile timer can
       be toggled on/off from within Haskell by calling the startHeapProf
@@ -133,19 +151,31 @@ handleProfTick(void)
 
 #if defined(TICKY_TICKY) && defined(TRACING)
     if (RtsFlags.TraceFlags.ticky) {
+#if defined(GHC_RUST_PROF_TIMER)
+        if (ghc_rust_ticky_sample_tick(RtsFlags.ProfFlags.heapProfileIntervalTicks)) {
+            RELAXED_STORE_ALWAYS(&performTickySample, true);
+        }
+#else
         ticks_to_ticky_sample--;
         if (ticks_to_ticky_sample <= 0) {
             ticks_to_ticky_sample = RtsFlags.ProfFlags.heapProfileIntervalTicks;
             RELAXED_STORE_ALWAYS(&performTickySample, true);
         }
+#endif
     }
 #endif
 
     if (RELAXED_LOAD_ALWAYS(&do_heap_prof_ticks) && RELAXED_LOAD_ALWAYS(&heap_prof_timer_active))  {
+#if defined(GHC_RUST_PROF_TIMER)
+        if (ghc_rust_heap_prof_tick(RtsFlags.ProfFlags.heapProfileIntervalTicks)) {
+            RELAXED_STORE_ALWAYS(&performHeapProfile, true);
+        }
+#else
         ticks_to_heap_profile--;
         if (ticks_to_heap_profile <= 0) {
             ticks_to_heap_profile = RtsFlags.ProfFlags.heapProfileIntervalTicks;
             RELAXED_STORE_ALWAYS(&performHeapProfile, true);
         }
+#endif
     }
 }

@@ -420,6 +420,12 @@ size_t getPageSize (void)
 }
 
 /* Returns 0 if physical memory size cannot be identified */
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+RTS_PRIVATE StgWord64 ghc_rust_physical_memory_bytes(StgWord64 pages,
+                                                      StgWord64 page_size);
+#endif
+
 StgWord64 getPhysicalMemorySize (void)
 {
     static StgWord64 physMemSize = 0;
@@ -449,7 +455,12 @@ StgWord64 getPhysicalMemorySize (void)
 #endif
             return 0;
         }
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+        physMemSize = ghc_rust_physical_memory_bytes((StgWord64)ret, pageSize);
+#else
         physMemSize = ret * pageSize;
+#endif
 #endif /* darwin_HOST_OS */
     }
     return physMemSize;

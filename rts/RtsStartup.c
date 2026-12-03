@@ -45,6 +45,12 @@
 #include "TopHandler.h"
 #include "CheckVectorSupport.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_STG_EXIT 1
+RTS_PRIVATE void ghc_rust_stg_exit(int code) STG_NORETURN;
+#endif
+
 #if defined(PROFILING)
 # include "ProfHeap.h"
 # include "RetainerProfile.h"
@@ -846,5 +852,9 @@ stg_exit(int n)
 {
   if (exitFn)
     (*exitFn)(n);
+#if defined(GHC_RUST_STG_EXIT)
+  ghc_rust_stg_exit(n);
+#else
   exit(n);
+#endif
 }

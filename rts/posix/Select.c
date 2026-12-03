@@ -39,6 +39,16 @@
 
 #if defined(IOMGR_ENABLED_SELECT)
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+/* See Note [Select delay saturation] in rts/rust/select_delay.rs. */
+#define GHC_RUST_SELECT_DELAY 1
+GHC_STATIC_ASSERT(sizeof(HsInt) == sizeof(int64_t) &&
+                  sizeof(LowResTime) == sizeof(uint64_t),
+                  "select delay widths");
+RTS_PRIVATE LowResTime ghc_rust_select_delay_target(HsInt us, Time elapsed);
+#endif
+
 // The target time for a threadDelay is stored in a one-word quantity
 // in the TSO (tso->block_info.target).  On a 32-bit machine we
 // therefore can't afford to use nanosecond resolution because it
@@ -105,6 +115,9 @@ LowResTime getDelayTarget (HsInt us)
     Time elapsed;
     elapsed = getProcessElapsedTime();
 
+#if defined(GHC_RUST_SELECT_DELAY)
+    return ghc_rust_select_delay_target(us, elapsed);
+#else
     // If the desired target would be larger than the maximum Time,
     // default to the maximum Time. (#7087)
     if (us > TimeToUS(TIME_MAX - elapsed)) {
@@ -114,6 +127,7 @@ LowResTime getDelayTarget (HsInt us)
         // than the desired amount.
         return TimeToLowResTimeRoundUp(elapsed + USToTime(us));
     }
+#endif
 }
 
 /* There's a clever trick here to avoid problems when the time wraps

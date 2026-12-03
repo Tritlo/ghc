@@ -108,5 +108,11 @@ mkStoreAccessor(LibHSghcGlobalHasPprDebug)
 mkStoreAccessor(LibHSghcGlobalHasNoDebugOutput)
 mkStoreAccessor(LibHSghcGlobalHasNoStateHack)
 
+#if !defined(USE_RUST_RTS) || \
+    !defined(linux_HOST_OS) || !defined(x86_64_HOST_ARCH)
 HsWord64 ghc_unique_counter64 = 0;
 HsInt ghc_unique_inc     = 1;
+#else
+GHC_STATIC_ASSERT(sizeof(HsWord64) == 8 && sizeof(HsInt) == 8,
+                  "Rust unique global layout");
+#endif

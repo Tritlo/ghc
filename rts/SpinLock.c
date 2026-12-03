@@ -24,6 +24,24 @@
 
 #if defined(THREADED_RTS)
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+
+RTS_PRIVATE void ghc_rust_acquire_spin_lock_slow_path(
+    StgWord *lock, StgWord64 *spin, StgWord64 *yield, uint32_t attempts);
+
+void acquire_spin_lock_slow_path(SpinLock * p)
+{
+#if defined(PROF_SPIN)
+    ghc_rust_acquire_spin_lock_slow_path(&p->lock, &p->spin, &p->yield,
+                                         SPIN_COUNT);
+#else
+    ghc_rust_acquire_spin_lock_slow_path(&p->lock, NULL, NULL, SPIN_COUNT);
+#endif
+}
+
+#else
+
 #if defined(PROF_SPIN)
 
 ATTR_ALWAYS_INLINE static inline bool try_acquire_spin_slow_path(SpinLock * p)
@@ -69,5 +87,7 @@ void acquire_spin_lock_slow_path(SpinLock * p)
         yieldThread();
     } while (1);
 }
+
+#endif
 
 #endif

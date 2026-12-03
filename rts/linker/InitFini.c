@@ -4,6 +4,21 @@
 #include "GetEnv.h"
 #include "InitFini.h"
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+GHC_STATIC_ASSERT(sizeof(struct InitFiniList) == 24 &&
+                  offsetof(struct InitFiniList, section) == 0 &&
+                  offsetof(struct InitFiniList, priority) == 8 &&
+                  offsetof(struct InitFiniList, kind) == 12 &&
+                  offsetof(struct InitFiniList, next) == 16,
+                  "Rust initializer list layout");
+RTS_PRIVATE void ghc_rust_add_init_fini(struct InitFiniList **head,
+                                       Section *section,
+                                       enum InitFiniKind kind,
+                                       uint32_t priority);
+RTS_PRIVATE void ghc_rust_free_init_fini_list(struct InitFiniList *slist);
+#endif
+
 /*
  * Note [Initializers and finalizers (PEi386/ELF)]
  * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -54,12 +69,17 @@
 // lowest-to-highest, finalizers run highest-to-lowest.
 void addInitFini(struct InitFiniList **head, Section *section, enum InitFiniKind kind, uint32_t priority)
 {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    ghc_rust_add_init_fini(head, section, kind, priority);
+#else
     struct InitFiniList *slist = stgMallocBytes(sizeof(struct InitFiniList), "addInitFini");
     slist->section = section;
     slist->kind = kind;
     slist->priority = priority;
     slist->next = *head;
     *head = slist;
+#endif
 }
 
 enum SortOrder { INCREASING, DECREASING };
@@ -94,11 +114,16 @@ static void sortInitFiniList(struct InitFiniList **slist, enum SortOrder order)
 
 void freeInitFiniList(struct InitFiniList *slist)
 {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    ghc_rust_free_init_fini_list(slist);
+#else
     while (slist != NULL) {
         struct InitFiniList *next = slist->next;
         stgFree(slist);
         slist = next;
     }
+#endif
 }
 
 static bool runInitFini(struct InitFiniList **head)

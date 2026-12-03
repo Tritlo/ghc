@@ -28,6 +28,22 @@
 #if defined(IOMGR_ENABLED_SELECTBIS) \
  || defined(IOMGR_ENABLED_POLL)
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+GHC_STATIC_ASSERT(sizeof(struct timespec) == 16 &&
+                  offsetof(struct timespec, tv_sec) == 0 &&
+                  offsetof(struct timespec, tv_nsec) == 8 &&
+                  sizeof(struct timeval) == 16 &&
+                  offsetof(struct timeval, tv_sec) == 0 &&
+                  offsetof(struct timeval, tv_usec) == 8,
+                  "Rust POSIX timeout layout");
+RTS_PRIVATE int ghc_rust_timeout_as_poll_timeout(Time waittime);
+RTS_PRIVATE struct timespec *ghc_rust_timeout_as_timespec(Time waittime,
+                                                          struct timespec *tv);
+RTS_PRIVATE struct timeval *ghc_rust_timeout_as_timeval(Time waittime,
+                                                        struct timeval *tv);
+#endif
+
 bool syncDelayTimeout(CapIOManager *iomgr, StgTSO *tso, HsInt us_delay)
 {
     Time now = getProcessElapsedTime();
@@ -167,6 +183,11 @@ Time timeoutWaitTime(CapIOManager *iomgr, bool wait, Time now)
  */
 int timeoutAsPollTimeout(Time waittime)
 {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    ASSERT(waittime >= 0 || waittime == -1);
+    return ghc_rust_timeout_as_poll_timeout(waittime);
+#else
     if (waittime > 0) {
         /* SUSv2 allows implementations to have an implementation defined
          * maximum timeout for poll(2). It does not specify any limits on
@@ -180,15 +201,21 @@ int timeoutAsPollTimeout(Time waittime)
          */
         const int64_t max_timeout_ms = INT_MAX / 1000;
 
+        // Clamp before rounding so the addition cannot overflow Time.
+        if (waittime >= MSToTime(max_timeout_ms)) {
+            return max_timeout_ms;
+        }
+
         /* convert waittime in nanoseconds to milliseconds, rounding up */
         int64_t waittime_ms = (waittime + 999999) / 1000000;
-        return (waittime_ms < max_timeout_ms) ? waittime_ms : max_timeout_ms;
+        return waittime_ms;
 
     } else {
         /* We must be in the 0 or -1 special cases */
         ASSERT(waittime == 0 || waittime == -1);
         return (int) waittime;
     }
+#endif
 }
 
 
@@ -199,6 +226,11 @@ int timeoutAsPollTimeout(Time waittime)
  */
 struct timespec *timeoutAsTimespec(Time waittime, struct timespec *tv)
 {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    ASSERT(waittime >= 0 || waittime == -1);
+    return ghc_rust_timeout_as_timespec(waittime, tv);
+#else
     if (waittime > 0) {
         /* See comments above about the max timeout */
         const int64_t max_timeout_ms = INT_MAX / 1000;
@@ -230,6 +262,7 @@ struct timespec *timeoutAsTimespec(Time waittime, struct timespec *tv)
             return NULL;
         }
     }
+#endif
 }
 
 /* Convert the result of timeoutWaitTime into a 'struct timeval *' which is
@@ -238,6 +271,11 @@ struct timespec *timeoutAsTimespec(Time waittime, struct timespec *tv)
  */
 struct timeval *timeoutAsTimeval(Time waittime, struct timeval *tv)
 {
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+    ASSERT(waittime >= 0 || waittime == -1);
+    return ghc_rust_timeout_as_timeval(waittime, tv);
+#else
     if (waittime > 0) {
         /* SUSv2 allows implementations to have an implementation defined
          * maximum timeout for select(2). The standard requires
@@ -279,6 +317,7 @@ struct timeval *timeoutAsTimeval(Time waittime, struct timeval *tv)
             return NULL;
         }
     }
+#endif
 }
 
 

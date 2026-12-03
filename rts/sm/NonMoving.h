@@ -13,6 +13,7 @@
 #include <string.h>
 #include "rts/storage/HeapAlloc.h"
 #include "NonMovingMark.h"
+#include "CNF.h"
 
 #include "BeginPrivate.h"
 
@@ -374,6 +375,11 @@ INLINE_HEADER bool nonmovingClosureBeingSwept(StgClosure *p)
 {
     bdescr *bd = Bdescr((StgPtr) p);
     if (HEAP_ALLOCED_GC(p)) {
+        // See Note [Compact region liveness] in GCAux.c.
+        if (bd->flags & BF_COMPACT) {
+            bd = Bdescr((StgPtr) objectGetCompact(p));
+            return (bd->flags & BF_NONMOVING_SWEEPING) != 0;
+        }
         if (bd->flags & BF_NONMOVING_SWEEPING) {
             return true;
         } else if (bd->flags & BF_NONMOVING) {

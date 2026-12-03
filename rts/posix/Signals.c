@@ -96,9 +96,20 @@ void finiUserSignals(void)
  * Allocate/resize the table of signal handlers.
  * -------------------------------------------------------------------------- */
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_SIGNAL_HANDLERS 1
+GHC_STATIC_ASSERT(sizeof(StgInt) == sizeof(void *), "signal handler slot size");
+RTS_PRIVATE void ghc_rust_more_signal_handlers(StgInt **table, StgInt *count,
+                                                int sig, StgInt default_action);
+#endif
+
 static void
 more_handlers(int sig)
 {
+#if defined(GHC_RUST_SIGNAL_HANDLERS)
+    ghc_rust_more_signal_handlers(&signal_handlers, &nHandlers, sig, STG_SIG_DFL);
+#else
     StgInt i;
 
     if (sig < nHandlers)
@@ -117,6 +128,7 @@ more_handlers(int sig)
         signal_handlers[i] = STG_SIG_DFL;
 
     nHandlers = sig + 1;
+#endif
 }
 
 #if !defined(THREADED_RTS)

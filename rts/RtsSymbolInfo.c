@@ -16,6 +16,57 @@
 
 #include <stdbool.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED)
+GHC_STATIC_ASSERT(sizeof(SymbolInfo) == sizeof(uint32_t) &&
+                  offsetof(SymbolInfo, kind) == 0 &&
+                  KIND_WEAK == 2 && KIND_IMPORT == 4,
+                  "Rust symbol info layout");
+
+RTS_PRIVATE void ghc_rust_set_symbol_info(StrHashTable **slot,
+    const void *label, symbolUpdater updater);
+RTS_PRIVATE bool ghc_rust_is_symbol_kind(StrHashTable *table,
+    const void *label, uint32_t kind);
+RTS_PRIVATE void ghc_rust_update_symbol_kind(StrHashTable **slot,
+    const void *label, uint32_t kind, bool set);
+
+void setSymbolInfo(ObjectCode *owner, const void *label, symbolUpdater updater)
+{
+    if (owner && label)
+        ghc_rust_set_symbol_info(&owner->extraInfos, label, updater);
+}
+
+bool isSymbolWeak(ObjectCode *owner, const void *label)
+{
+    return ghc_rust_is_symbol_kind(owner ? owner->extraInfos : NULL,
+                                    label, KIND_WEAK);
+}
+
+bool isSymbolImport(ObjectCode *owner, const void *label)
+{
+    return ghc_rust_is_symbol_kind(owner ? owner->extraInfos : NULL,
+                                    label, KIND_IMPORT);
+}
+
+void setWeakSymbol(ObjectCode *owner, const void *label)
+{
+    if (owner && label)
+        ghc_rust_update_symbol_kind(&owner->extraInfos, label, KIND_WEAK, true);
+}
+
+void setImportSymbol(ObjectCode *owner, const void *label)
+{
+    if (owner && label)
+        ghc_rust_update_symbol_kind(&owner->extraInfos, label, KIND_IMPORT, true);
+}
+
+void clearImportSymbol(ObjectCode *owner, const void *label)
+{
+    if (owner && label)
+        ghc_rust_update_symbol_kind(&owner->extraInfos, label, KIND_IMPORT, false);
+}
+
+#else
+
 /* Generic function to update any extra info fields.  */
 void setSymbolInfo(ObjectCode *owner, const void *label, symbolUpdater updater)
 {
@@ -118,3 +169,5 @@ void clearImportSymbol(ObjectCode *owner, const void *label)
 {
     setSymbolInfo (owner, label, &unmarkImport);
 }
+
+#endif

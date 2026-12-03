@@ -18,6 +18,14 @@
 #include <string.h>
 #include <stdio.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH) && defined(NEED_M32)
+/* See Note [M32 allocation threshold] in rts/rust/m32_size.rs. */
+#define GHC_RUST_M32_SIZE 1
+RTS_PRIVATE bool ghc_rust_m32_is_large_object(size_t size, size_t alignment,
+                                               size_t page_size, size_t header_size);
+#endif
+
 /*
 Note [Compile Time Trickery]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -462,7 +470,12 @@ m32_allocator_flush(m32_allocator *alloc) {
 static bool
 m32_is_large_object(size_t size, size_t alignment)
 {
+#if defined(GHC_RUST_M32_SIZE)
+   return ghc_rust_m32_is_large_object(size, alignment, getPageSize(),
+                                       sizeof(struct m32_page_t));
+#else
    return size >= getPageSize() - ROUND_UP(sizeof(struct m32_page_t), alignment);
+#endif
 }
 
 static void

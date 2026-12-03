@@ -29,6 +29,16 @@
 
 #include <string.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED) && \
+    defined(linux_HOST_OS) && defined(x86_64_HOST_ARCH)
+#define GHC_RUST_THREAD_ID 1
+GHC_STATIC_ASSERT(sizeof(StgThreadID) == sizeof(uint64_t),
+                  "Rust thread ID size");
+RTS_PRIVATE bool ghc_rust_eq_thread(StgPtr left, StgPtr right);
+RTS_PRIVATE int ghc_rust_cmp_thread_ids(StgThreadID left, StgThreadID right);
+RTS_PRIVATE StgThreadID ghc_rust_read_thread_id(const StgThreadID *id);
+#endif
+
 /* Next thread ID to allocate.
  * LOCK: sched_mutex
  */
@@ -154,7 +164,11 @@ createThread(Capability *cap, W_ size)
 bool
 eq_thread(StgPtr tso1, StgPtr tso2)
 {
+#if defined(GHC_RUST_THREAD_ID)
+  return ghc_rust_eq_thread(tso1, tso2);
+#else
   return tso1 == tso2;
+#endif
 }
 
 /* ---------------------------------------------------------------------------
@@ -174,7 +188,11 @@ cmp_thread(StgPtr tso1, StgPtr tso2)
 
   ASSERT(id1 != id2);
 
+#if defined(GHC_RUST_THREAD_ID)
+  return ghc_rust_cmp_thread_ids(id1, id2);
+#else
   return id1 < id2 ? -1 : 1;
+#endif
 }
 
 /* ---------------------------------------------------------------------------
@@ -185,7 +203,11 @@ cmp_thread(StgPtr tso1, StgPtr tso2)
 StgThreadID
 rts_getThreadId(StgPtr tso)
 {
+#if defined(GHC_RUST_THREAD_ID)
+  return ghc_rust_read_thread_id(&((StgTSO *)tso)->id);
+#else
   return ((StgTSO *)tso)->id;
+#endif
 }
 
 /* ---------------------------------------------------------------------------

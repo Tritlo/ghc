@@ -4,6 +4,44 @@
 #if defined(__SSE2__)
 #include <emmintrin.h>
 
+#if defined(USE_RUST_RTS) && !defined(TSAN_ENABLED)
+RTS_PRIVATE void ghc_rust_vector_quot_rem(const uint8_t *x, const uint8_t *y,
+                                          uint8_t *result, uint8_t bits,
+                                          bool is_signed, bool remainder);
+
+#define VECTOR_QUOT_REM(name, bits, signed, rem)                         \
+v128 name(v128 xx, v128 yy)                                              \
+{                                                                       \
+  uint8_t x[16], y[16], result[16];                                     \
+  memcpy(x, &xx, sizeof x);                                              \
+  memcpy(y, &yy, sizeof y);                                              \
+  ghc_rust_vector_quot_rem(x, y, result, bits, signed, rem);            \
+  v128 zz;                                                              \
+  memcpy(&zz, result, sizeof zz);                                        \
+  return zz;                                                             \
+}
+
+VECTOR_QUOT_REM(hs_quotInt8X16, 8, true, false)
+VECTOR_QUOT_REM(hs_quotInt16X8, 16, true, false)
+VECTOR_QUOT_REM(hs_quotInt32X4, 32, true, false)
+VECTOR_QUOT_REM(hs_quotInt64X2, 64, true, false)
+VECTOR_QUOT_REM(hs_quotWord8X16, 8, false, false)
+VECTOR_QUOT_REM(hs_quotWord16X8, 16, false, false)
+VECTOR_QUOT_REM(hs_quotWord32X4, 32, false, false)
+VECTOR_QUOT_REM(hs_quotWord64X2, 64, false, false)
+VECTOR_QUOT_REM(hs_remInt8X16, 8, true, true)
+VECTOR_QUOT_REM(hs_remInt16X8, 16, true, true)
+VECTOR_QUOT_REM(hs_remInt32X4, 32, true, true)
+VECTOR_QUOT_REM(hs_remInt64X2, 64, true, true)
+VECTOR_QUOT_REM(hs_remWord8X16, 8, false, true)
+VECTOR_QUOT_REM(hs_remWord16X8, 16, false, true)
+VECTOR_QUOT_REM(hs_remWord32X4, 32, false, true)
+VECTOR_QUOT_REM(hs_remWord64X2, 64, false, true)
+
+#undef VECTOR_QUOT_REM
+
+#else
+
 /* There are no SIMD instructions for integer quot/rem in x86.
 
 If we can rely on GCC extensions, we can write it as follows:
@@ -263,6 +301,8 @@ v128 hs_remWord64X2(v128 xx, v128 yy)
   uint64_t z1 = x[1] % y[1];
   return (v128) _mm_set_epi64x(z1, z0);
 }
+
+#endif
 
 #elif defined(__aarch64__)
 #include <arm_neon.h>
